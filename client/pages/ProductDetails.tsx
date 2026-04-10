@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import { Camera, Search, X } from "lucide-react";
-import { BrowseProductsResponse } from "@shared/api";
+import { BrowseProductsResponse, ProductDetailsData, fetchProductDetails } from "@shared/api";
 
 type BrowseProduct = BrowseProductsResponse["items"][number];
 
@@ -62,31 +62,6 @@ type ProductDetailsState = {
   browseProduct?: BrowseProduct;
 };
 
-type OpenFoodFactsMappedProduct = {
-  name: string;
-  brand: string;
-  image: string;
-  ingredientsText: string;
-  servingSize: string;
-  categories: string;
-  nutriscore: string;
-  calories: number | null;
-  fat: number | null;
-  saturatedFat: number | null;
-  transFat: number | null;
-  cholesterolMg: number | null;
-  sodiumMg: number | null;
-  carbs: number | null;
-  fiber: number | null;
-  sugars: number | null;
-  addedSugars: number | null;
-  protein: number | null;
-  vitaminAMcg: number | null;
-  vitaminCMg: number | null;
-  calciumMg: number | null;
-  ironMg: number | null;
-};
-
 type NutritionRow = {
   name: string;
   amount: string;
@@ -118,108 +93,6 @@ const NUTRI_RANK: Record<string, number> = {
   e: 4,
 };
 
-const OFF_PRIMARY_BASE = "https://world.openfoodfacts.org";
-const OFF_FALLBACK_BASE = "https://world.openfoodfacts.net";
-
-const looksLikeJson = (input: string) => {
-  const trimmed = input.trim();
-  return trimmed.startsWith("{") || trimmed.startsWith("[");
-};
-
-const normalizeProductName = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-const pickBestNameMatch = (products: OpenFoodFactsProduct[], query: string, browseProduct?: BrowseProduct) => {
-  if (!products.length) return null;
-
-  const normalizedQuery = normalizeProductName(query);
-  const queryWords = normalizedQuery.split(" ").filter(Boolean);
-  const browseBrand = normalizeProductName(browseProduct?.brand || "");
-  const browseCalories = browseProduct?.caloriesPerServing ?? null;
-
-  const withName = products.filter((product) => !!(product.product_name || product.product_name_en)?.trim());
-
-  const scored = withName
-    .map((product) => {
-      const name = product.product_name || product.product_name_en || "";
-      const normalizedName = normalizeProductName(name);
-      let score = 0;
-
-      if (normalizedName === normalizedQuery) score += 400;
-      else if (normalizedName.startsWith(normalizedQuery)) score += 250;
-      else if (normalizedName.includes(normalizedQuery)) score += 180;
-
-      if (queryWords.length > 0) {
-        const coveredWords = queryWords.filter((word) => normalizedName.includes(word)).length;
-        score += Math.round((coveredWords / queryWords.length) * 120);
-      }
-
-      const brand = normalizeProductName(product.brands || "");
-      if (browseBrand && brand && (brand.includes(browseBrand) || browseBrand.includes(brand))) {
-        score += 40;
-      }
-
-      if (browseCalories !== null && browseCalories > 0) {
-        const kcal = product.nutriments?.["energy-kcal_serving"] ?? product.nutriments?.["energy-kcal_100g"];
-        if (typeof kcal === "number" && Number.isFinite(kcal)) {
-          const delta = Math.abs(kcal - browseCalories);
-          if (delta <= 5) score += 55;
-          else if (delta <= 15) score += 35;
-          else if (delta <= 30) score += 15;
-          else score -= 20;
-        }
-      }
-
-      return { product, score };
-    })
-    .sort((first, second) => second.score - first.score);
-
-  const best = scored[0];
-  if (!best || best.score < 90) {
-    return null;
-  }
-
-  return best.product;
-};
-
-const fetchOpenFoodFactsJson = async <T,>(pathAndQuery: string): Promise<T> => {
-  const bases = [OFF_PRIMARY_BASE, OFF_FALLBACK_BASE];
-
-  for (const base of bases) {
-    try {
-      const response = await fetch(`${base}${pathAndQuery}`, {
-        headers: {
-          Accept: "application/json",
-        },
-      });
-
-      if (!response.ok) {
-        continue;
-      }
-
-      const contentType = response.headers.get("content-type") || "";
-      if (contentType.toLowerCase().includes("application/json")) {
-        return (await response.json()) as T;
-      }
-
-      const text = await response.text();
-      if (!looksLikeJson(text)) {
-        continue;
-      }
-
-      return JSON.parse(text) as T;
-    } catch (error) {
-      console.error(error);
-    }
-  }
-
-  throw new Error("Open Food Facts is temporarily unavailable");
-};
-
 export default function ProductDetails() {
   const { productId } = useParams<{ productId: string }>();
   const location = useLocation();
@@ -229,8 +102,7 @@ export default function ProductDetails() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [, setError] = useState("");
-  const [productData, setProductData] = useState<OpenFoodFactsMappedProduct | null>(null);
-  const [currentProductRaw, setCurrentProductRaw] = useState<OpenFoodFactsProduct | null>(null);
+  const [productData, setProductData] = useState<ProductDetailsData | null>(null);
   const [alternatives, setAlternatives] = useState<HealthierAlternative[]>([]);
   const [comments, setComments] = useState<CommentItem[]>([
     { user: "Scan&FitUser", text: "y'all should try this", likes: 0 },
@@ -242,38 +114,6 @@ export default function ProductDetails() {
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({ 0: true });
 
   const isLikelyBarcode = (value: string) => /^\d{8,14}$/.test(value.trim());
-
-  const mapOpenFoodFactsProduct = (p: OpenFoodFactsProduct): OpenFoodFactsMappedProduct => {
-    const n = p.nutriments || {};
-    const servingOr100g = (servingValue?: number, value100g?: number) =>
-      servingValue ?? value100g ?? null;
-    const gramsToMg = (grams?: number) => (typeof grams === "number" && Number.isFinite(grams) ? grams * 1000 : null);
-
-    return {
-      name: p.product_name || p.product_name_en || "",
-      brand: p.brands || "",
-      image: p.image_front_url || p.image_url || "",
-      ingredientsText: p.ingredients_text || p.ingredients_text_en || "",
-      servingSize: p.serving_size || "100 g",
-      categories: p.categories || "",
-      nutriscore: (p.nutriscore_grade || p.nutrition_grades || "").toUpperCase(),
-      calories: servingOr100g(n["energy-kcal_serving"], n["energy-kcal_100g"]),
-      fat: servingOr100g(n.fat_serving, n.fat_100g),
-      saturatedFat: servingOr100g(n["saturated-fat_serving"], n["saturated-fat_100g"]),
-      transFat: servingOr100g(n["trans-fat_serving"], n["trans-fat_100g"]),
-      cholesterolMg: gramsToMg(servingOr100g(n.cholesterol_serving, n.cholesterol_100g) ?? undefined),
-      sodiumMg: gramsToMg(servingOr100g(n.sodium_serving, n.sodium_100g) ?? undefined),
-      carbs: servingOr100g(n.carbohydrates_serving, n.carbohydrates_100g),
-      fiber: servingOr100g(n.fiber_serving, n.fiber_100g),
-      sugars: servingOr100g(n.sugars_serving, n.sugars_100g),
-      addedSugars: servingOr100g(n["added-sugars_serving"], n["added-sugars_100g"]),
-      protein: servingOr100g(n.proteins_serving, n.proteins_100g),
-      vitaminAMcg: servingOr100g(n["vitamin-a_serving"], n["vitamin-a_100g"]),
-      vitaminCMg: servingOr100g(n["vitamin-c_serving"], n["vitamin-c_100g"]),
-      calciumMg: servingOr100g(n.calcium_serving, n.calcium_100g),
-      ironMg: servingOr100g(n.iron_serving, n.iron_100g),
-    };
-  };
 
   const searchName = useMemo(() => {
     const query = new URLSearchParams(location.search).get("name") ?? "";
@@ -293,119 +133,33 @@ export default function ProductDetails() {
     return "";
   }, [location.search, productId]);
 
-  const safeNum = (value: unknown, fallback: number) => {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : fallback;
-  };
-
-  const healthScore = (product: OpenFoodFactsProduct) => {
-    const nutriments = product.nutriments || {};
-    const grade = (product.nutriscore_grade || "e").toLowerCase();
-    const kcal = safeNum(nutriments["energy-kcal_100g"], 999);
-    const sugar = safeNum(nutriments.sugars_100g, 99);
-    const salt = safeNum(nutriments.salt_100g, 9);
-
-    return (NUTRI_RANK[grade] ?? 4) * 100 + kcal * 0.4 + sugar * 2 + salt * 20;
-  };
-
   useEffect(() => {
     const loadRealProduct = async () => {
       setIsLoading(true);
       setError("");
 
-      if (barcode) {
-        try {
-          const barcodeData = await fetchOpenFoodFactsJson<{ status?: number; product?: OpenFoodFactsProduct }>(
-            `/api/v2/product/${encodeURIComponent(barcode)}.json?fields=product_name,brands,categories,ingredients_text,serving_size,image_front_url,image_url,nutriments,nutriscore_grade,categories_tags`,
-          );
-          if (barcodeData.status === 1 && barcodeData.product) {
-            setCurrentProductRaw(barcodeData.product);
-            setProductData(mapOpenFoodFactsProduct(barcodeData.product));
-            setIsLoading(false);
-            return;
-          }
-        } catch (requestError) {
-          console.error(requestError);
-        }
+      try {
+        const payload = await fetchProductDetails({
+          barcode: barcode || undefined,
+          name: searchName || undefined,
+          brand: browseProduct?.brand || undefined,
+          calories: browseProduct?.caloriesPerServing,
+        });
+
+        setProductData(payload.product);
+        setAlternatives(payload.alternatives);
+      } catch (requestError) {
+        console.error(requestError);
+        setError("Failed to load product details");
+        setProductData(null);
+        setAlternatives([]);
+      } finally {
+        setIsLoading(false);
       }
-
-      const tryQueries = searchName ? [searchName] : [];
-
-      for (const query of tryQueries) {
-        try {
-          const path =
-            "/cgi/search.pl?" +
-            `search_terms=${encodeURIComponent(query)}` +
-            "&search_simple=1&action=process&json=1&page_size=25";
-
-          const data = await fetchOpenFoodFactsJson<OpenFoodFactsSearchResponse>(path);
-          const foundProduct = pickBestNameMatch(data.products || [], query, browseProduct);
-
-          if (foundProduct) {
-            setCurrentProductRaw(foundProduct);
-            setProductData(mapOpenFoodFactsProduct(foundProduct));
-            setIsLoading(false);
-            return;
-          }
-        } catch (requestError) {
-          console.error(requestError);
-        }
-      }
-
-      setError("Failed to load product details");
-      setIsLoading(false);
     };
 
     void loadRealProduct();
   }, [barcode, searchName, browseProduct]);
-
-  useEffect(() => {
-    const loadAlternatives = async () => {
-      if (!currentProductRaw) {
-        setAlternatives([]);
-        return;
-      }
-
-      const categoryTag = currentProductRaw.categories_tags?.[0] || "en:fruits";
-
-      try {
-        const path =
-          "/cgi/search.pl" +
-          "?action=process&json=1" +
-          "&tagtype_0=categories&tag_contains_0=contains" +
-          `&tag_0=${encodeURIComponent(categoryTag)}` +
-          "&page_size=200";
-
-        const data = await fetchOpenFoodFactsJson<OpenFoodFactsSearchResponse>(path);
-        const candidates = (data.products || [])
-          .filter((product) => !!product && !!product.code && !!product.product_name)
-          .filter((product) => product.code !== currentProductRaw.code)
-          .filter((product) => !!(product.image_front_url || product.image_url))
-          .sort((first, second) => healthScore(first) - healthScore(second));
-
-        const mapped = candidates.slice(0, 10).map((product) => {
-          const nutriments = product.nutriments || {};
-          const kcal = nutriments["energy-kcal_serving"] ?? nutriments["energy-kcal_100g"] ?? "?";
-          const serving = product.serving_size || "100g";
-
-          return {
-            code: product.code || product.product_name || "unknown",
-            name: product.product_name || "Unknown product",
-            image: product.image_front_url || product.image_url || "",
-            grade: (product.nutriscore_grade || "a").toUpperCase(),
-            calories: `${kcal} calories / ${serving}`,
-          };
-        });
-
-        setAlternatives(mapped);
-      } catch (error) {
-        console.error(error);
-        setAlternatives([]);
-      }
-    };
-
-    void loadAlternatives();
-  }, [currentProductRaw]);
 
   const productName = browseProduct?.name || productData?.name || "Unknown product";
   const category = productData?.categories.split(",")[0]?.trim() || "food";

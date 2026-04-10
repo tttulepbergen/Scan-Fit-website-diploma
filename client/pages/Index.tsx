@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Search, X, Camera } from "lucide-react";
+import { Search, X, Camera, CircleUser } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { BrowseCategory, BrowsePagination, BrowseProductsResponse, BrowseSort, BrowseTreeResponse } from "@shared/api";
+import {
+  BrowseCategory,
+  BrowsePagination,
+  BrowseProductsResponse,
+  BrowseSort,
+  BrowseTreeResponse,
+  login,
+  register,
+} from "@shared/api";
+import { tokenStore } from "@/lib/auth";
 
 export default function Index() {
   const navigate = useNavigate();
@@ -48,15 +57,32 @@ export default function Index() {
   const [signUpRetypePassword, setSignUpRetypePassword] = useState("");
   const [signUpNickname, setSignUpNickname] = useState("");
   const [signUpAgree, setSignUpAgree] = useState(false);
+  const [isLoginLoading, setIsLoginLoading] = useState(false);
+  const [isSignUpLoading, setIsSignUpLoading] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const signUpEmailInputRef = useRef<HTMLInputElement>(null);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
   const activeCategory = browseTree.find((category) => category.id === activeCategoryId);
   const activeSubcategory = activeCategory?.subcategories.find((subcategory) => subcategory.id === activeSubcategoryId);
   const availableSorts = activeSubcategory?.availableSorts ?? ["top_graded", "popular", "recent"];
 
   const openLogin = () => {
     setIsLoginOpen(true);
+  };
+
+  const handleOpenProfile = () => {
+    setIsAccountMenuOpen(false);
+    navigate("/profile");
+  };
+
+  const handleLogout = () => {
+    tokenStore.clear();
+    setIsAuthenticated(false);
+    setIsAccountMenuOpen(false);
+    showToast("Logged out");
   };
 
   const closeLogin = () => {
@@ -211,7 +237,7 @@ export default function Index() {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
   };
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
 
     const trimmedEmail = email.trim();
@@ -226,14 +252,25 @@ export default function Index() {
       return;
     }
 
-    const payload = {
-      email: trimmedEmail,
-      password,
-      remember,
-    };
+    try {
+      setIsLoginLoading(true);
+      const tokens = await login({
+        email: trimmedEmail,
+        password,
+      });
 
-    console.log("LOGIN payload:", payload);
-    showToast("Login request sent");
+      tokenStore.saveTokens(tokens, remember);
+      setIsAuthenticated(true);
+      setPassword("");
+      closeLogin();
+      showToast("Login successful");
+    } catch (error) {
+      console.error(error);
+      const message = error instanceof Error ? error.message : "Login failed";
+      showToast(message);
+    } finally {
+      setIsLoginLoading(false);
+    }
   };
 
   const handleFacebookLogin = () => {
@@ -254,7 +291,7 @@ export default function Index() {
     showToast("Google login started");
   };
 
-  const handleSignUp = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmedEmail = signUpEmail.trim();
     if (!signUpAgree) {
@@ -277,9 +314,28 @@ export default function Index() {
       showToast("Enter a nickname");
       return;
     }
-    console.log("SIGN UP payload:", { email: trimmedEmail, nickname: signUpNickname.trim() });
-    showToast("Account created successfully");
-    closeSignUp();
+    try {
+      setIsSignUpLoading(true);
+      const tokens = await register({
+        username: signUpNickname.trim(),
+        email: trimmedEmail,
+        password: signUpPassword,
+        password_confirmation: signUpRetypePassword,
+      });
+
+      tokenStore.saveTokens(tokens, true);
+      setIsAuthenticated(true);
+      setSignUpPassword("");
+      setSignUpRetypePassword("");
+      showToast("Account created successfully");
+      closeSignUp();
+    } catch (error) {
+      console.error(error);
+      const message = error instanceof Error ? error.message : "Registration failed";
+      showToast(message);
+    } finally {
+      setIsSignUpLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -308,11 +364,27 @@ export default function Index() {
   }, [isSignUpOpen]);
 
   useEffect(() => {
+    if (!isAccountMenuOpen) return;
+
+    const onDocumentClick = (event: MouseEvent) => {
+      if (!accountMenuRef.current?.contains(event.target as Node)) {
+        setIsAccountMenuOpen(false);
+      }
+    };
+
+    window.addEventListener("mousedown", onDocumentClick);
+    return () => {
+      window.removeEventListener("mousedown", onDocumentClick);
+    };
+  }, [isAccountMenuOpen]);
+
+  useEffect(() => {
     const onEsc = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         closeLogin();
         closeSignUp();
         setIsBrowseOpen(false);
+        setIsAccountMenuOpen(false);
       }
     };
 
@@ -423,14 +495,49 @@ export default function Index() {
             <button type="button" onClick={toggleBrowse} className="hover:text-slate-900 transition">
               Browse
             </button>
-            <button
-              id="openLoginBtn"
-              type="button"
-              onClick={openLogin}
-              className="hover:text-slate-900 transition"
-            >
-              Login
-            </button>
+            {isAuthenticated ? (
+              <div ref={accountMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAccountMenuOpen((prev) => !prev);
+                  }}
+                  className="text-[#2f2f39] hover:text-slate-900 transition"
+                  aria-label="Account menu"
+                  aria-expanded={isAccountMenuOpen}
+                >
+                  <CircleUser size={30} />
+                </button>
+
+                {isAccountMenuOpen && (
+                  <div className="absolute right-0 mt-3 w-44 rounded-xl border border-slate-200 bg-white shadow-[0_10px_30px_rgba(0,0,0,0.12)] py-2">
+                    <button
+                      type="button"
+                      onClick={handleOpenProfile}
+                      className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
+                    >
+                      Update profile
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
+                    >
+                      Log out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                id="openLoginBtn"
+                type="button"
+                onClick={openLogin}
+                className="hover:text-slate-900 transition"
+              >
+                Login
+              </button>
+            )}
           </nav>
         </div>
       </header>
@@ -1101,8 +1208,12 @@ export default function Index() {
                   <span>Remember Me</span>
                 </label>
 
-                <button type="submit" className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition">
-                  Log in
+                <button
+                  type="submit"
+                  disabled={isLoginLoading}
+                  className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition disabled:opacity-60"
+                >
+                  {isLoginLoading ? "Logging in..." : "Log in"}
                 </button>
 
                 <button
@@ -1250,8 +1361,12 @@ export default function Index() {
                   </span>
                 </label>
 
-                <button type="submit" className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition">
-                  Sign Up
+                <button
+                  type="submit"
+                  disabled={isSignUpLoading}
+                  className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition disabled:opacity-60"
+                >
+                  {isSignUpLoading ? "Creating account..." : "Sign Up"}
                 </button>
               </form>
 

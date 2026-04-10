@@ -1,12 +1,15 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Camera, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { changePassword, getMeDetails, updateMeasure, updateUser } from "@shared/api";
+import { tokenStore } from "@/lib/auth";
 
 type NavSection = "personalize" | "account" | "password";
 
 export default function Profile() {
   const navigate = useNavigate();
   const [activeSection, setActiveSection] = useState<NavSection>("personalize");
+  const [userId, setUserId] = useState<number | null>(null);
 
   const [gender, setGender] = useState("");
   const [dob, setDob] = useState("");
@@ -31,43 +34,93 @@ export default function Profile() {
   const [passwordError, setPasswordError] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("snickers");
+  const [isPersonalizeLoading, setIsPersonalizeLoading] = useState(false);
+  const [isAccountLoading, setIsAccountLoading] = useState(false);
+  const [isPasswordLoading, setIsPasswordLoading] = useState(false);
+
+  const calculateAge = (birthDateIso: string) => {
+    const birth = new Date(birthDateIso);
+    if (Number.isNaN(birth.getTime())) {
+      return "";
+    }
+
+    const now = new Date();
+    let age = now.getFullYear() - birth.getFullYear();
+    const m = now.getMonth() - birth.getMonth();
+    if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) {
+      age -= 1;
+    }
+
+    return age > 0 ? String(age) : "";
+  };
 
   useEffect(() => {
-    try {
-      const savedPersonalize = localStorage.getItem("profile_personalize");
-      const savedAccount = localStorage.getItem("profile_account");
+    const preloadProfile = async () => {
+      try {
+        const savedPersonalize = localStorage.getItem("profile_personalize");
+        const savedAccount = localStorage.getItem("profile_account");
 
-      if (savedPersonalize) {
-        const data = JSON.parse(savedPersonalize) as {
-          gender?: string;
-          dob?: string;
-          activity?: string;
-          height?: string;
-          weight?: string;
-        };
-        setGender(data.gender || "");
-        setDob(data.dob || "");
-        setActivity(data.activity || "");
-        setHeight(data.height || "");
-        setWeight(data.weight || "");
-      }
+        if (savedPersonalize) {
+          const data = JSON.parse(savedPersonalize) as {
+            gender?: string;
+            dob?: string;
+            activity?: string;
+            height?: string;
+            weight?: string;
+          };
+          setGender(data.gender || "");
+          setDob(data.dob || "");
+          setActivity(data.activity || "");
+          setHeight(data.height || "");
+          setWeight(data.weight || "");
+        }
 
-      if (savedAccount) {
-        const data = JSON.parse(savedAccount) as {
-          username?: string;
-          email?: string;
-          timezone?: string;
-        };
-        setUsername(data.username || "");
-        setEmail(data.email || "");
-        setTimezone(data.timezone || "");
+        if (savedAccount) {
+          const data = JSON.parse(savedAccount) as {
+            username?: string;
+            email?: string;
+            timezone?: string;
+          };
+          setUsername(data.username || "");
+          setEmail(data.email || "");
+          setTimezone(data.timezone || "");
+        }
+
+        const accessToken = tokenStore.getAccessToken();
+        if (!accessToken) {
+          return;
+        }
+
+        const details = await getMeDetails(accessToken);
+        setUserId(details.user.id);
+        setUsername(details.user.username || "");
+        setEmail(details.user.email || "");
+
+        const birthDate = details.measure?.birth_date || details.user.birth_date;
+        if (birthDate) {
+          setDob(birthDate);
+        }
+
+        if (details.measure?.gender) {
+          setGender(details.measure.gender);
+        }
+
+        if (typeof details.measure?.height === "number") {
+          setHeight(String(details.measure.height));
+        }
+
+        if (typeof details.measure?.weight === "number") {
+          setWeight(String(details.measure.weight));
+        }
+      } catch (error) {
+        console.error("Failed to preload profile data", error);
       }
-    } catch (error) {
-      console.error("Failed to preload profile data", error);
-    }
+    };
+
+    void preloadProfile();
   }, []);
 
-  const handlePersonalizeSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handlePersonalizeSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (!gender || !dob || !activity || !height || !weight) {
@@ -76,15 +129,55 @@ export default function Profile() {
       return;
     }
 
-    localStorage.setItem(
-      "profile_personalize",
-      JSON.stringify({ gender, dob, activity, height, weight }),
-    );
-    setPersonalizeError(false);
-    setPersonalizeStatus("Personalize settings saved.");
+    const parsedHeight = Number.parseFloat(height);
+    const parsedWeight = Number.parseFloat(weight);
+    if (Number.isNaN(parsedHeight) || Number.isNaN(parsedWeight) || parsedHeight <= 0 || parsedWeight <= 0) {
+      setPersonalizeError(true);
+      setPersonalizeStatus("Height and weight must be valid positive numbers.");
+      return;
+    }
+
+    const accessToken = tokenStore.getAccessToken();
+    if (!accessToken || !userId) {
+      setPersonalizeError(true);
+      setPersonalizeStatus("Please login again to save profile data.");
+      return;
+    }
+
+    const calculatedAge = calculateAge(dob);
+
+    setIsPersonalizeLoading(true);
+    try {
+      await Promise.all([
+        updateUser(userId, { birth_date: dob, mygoal: activity }, accessToken),
+        updateMeasure(
+          {
+            birth_date: dob,
+            gender,
+            height: parsedHeight,
+            weight: parsedWeight,
+            ...(calculatedAge ? { age: calculatedAge } : {}),
+          },
+          accessToken,
+        ),
+      ]);
+
+      localStorage.setItem(
+        "profile_personalize",
+        JSON.stringify({ gender, dob, activity, height, weight }),
+      );
+      setPersonalizeError(false);
+      setPersonalizeStatus("Personalize settings saved to backend.");
+    } catch (error) {
+      console.error(error);
+      setPersonalizeError(true);
+      setPersonalizeStatus(error instanceof Error ? error.message : "Failed to save personalize data.");
+    } finally {
+      setIsPersonalizeLoading(false);
+    }
   };
 
-  const handleAccountSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleAccountSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (!username.trim() || !email.trim() || !timezone) {
@@ -99,15 +192,40 @@ export default function Profile() {
       return;
     }
 
-    localStorage.setItem(
-      "profile_account",
-      JSON.stringify({ username: username.trim(), email: email.trim(), timezone }),
-    );
-    setAccountError(false);
-    setAccountStatus("Account settings saved.");
+    const accessToken = tokenStore.getAccessToken();
+    if (!accessToken || !userId) {
+      setAccountError(true);
+      setAccountStatus("Please login again to save account data.");
+      return;
+    }
+
+    setIsAccountLoading(true);
+    try {
+      await updateUser(
+        userId,
+        {
+          username: username.trim(),
+          email: email.trim(),
+        },
+        accessToken,
+      );
+
+      localStorage.setItem(
+        "profile_account",
+        JSON.stringify({ username: username.trim(), email: email.trim(), timezone }),
+      );
+      setAccountError(false);
+      setAccountStatus("Account settings saved to backend.");
+    } catch (error) {
+      console.error(error);
+      setAccountError(true);
+      setAccountStatus(error instanceof Error ? error.message : "Failed to save account data.");
+    } finally {
+      setIsAccountLoading(false);
+    }
   };
 
-  const handlePasswordSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handlePasswordSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     if (!currentPassword || !newPassword || !confirmPassword) {
@@ -140,11 +258,36 @@ export default function Profile() {
       return;
     }
 
-    setPasswordError(false);
-    setPasswordStatus("Password changed successfully.");
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
+    const accessToken = tokenStore.getAccessToken();
+    if (!accessToken) {
+      setPasswordError(true);
+      setPasswordStatus("Please login again to change password.");
+      return;
+    }
+
+    setIsPasswordLoading(true);
+    try {
+      await changePassword(
+        {
+          password: currentPassword,
+          new_password: newPassword,
+          new_password_confirmation: confirmPassword,
+        },
+        accessToken,
+      );
+
+      setPasswordError(false);
+      setPasswordStatus("Password changed successfully.");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (error) {
+      console.error(error);
+      setPasswordError(true);
+      setPasswordStatus(error instanceof Error ? error.message : "Failed to change password.");
+    } finally {
+      setIsPasswordLoading(false);
+    }
   };
 
   const navButtonBase =
@@ -338,8 +481,8 @@ export default function Profile() {
                     </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 pt-3">
-                      <button type="submit" className="border-0 rounded-[7px] px-5 py-3 text-[clamp(14px,0.9vw,18px)] font-bold text-white bg-[#3f7f56] hover:bg-[#356c49] transition-colors">
-                        Save Personalize
+                      <button type="submit" disabled={isPersonalizeLoading} className="border-0 rounded-[7px] px-5 py-3 text-[clamp(14px,0.9vw,18px)] font-bold text-white bg-[#3f7f56] hover:bg-[#356c49] transition-colors disabled:opacity-70 disabled:cursor-not-allowed">
+                        {isPersonalizeLoading ? "Saving..." : "Save Personalize"}
                       </button>
                       <p className={`m-0 text-[clamp(12px,0.8vw,16px)] font-semibold ${personalizeError ? "text-[#9a2d2d]" : "text-[#2f693f]"}`} role="status" aria-live="polite">
                         {personalizeStatus}
@@ -413,8 +556,8 @@ export default function Profile() {
                     </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 pt-3">
-                      <button type="submit" className="border-0 rounded-[7px] px-5 py-3 text-[clamp(14px,0.9vw,18px)] font-bold text-white bg-[#3f7f56] hover:bg-[#356c49] transition-colors">
-                        Save Account
+                      <button type="submit" disabled={isAccountLoading} className="border-0 rounded-[7px] px-5 py-3 text-[clamp(14px,0.9vw,18px)] font-bold text-white bg-[#3f7f56] hover:bg-[#356c49] transition-colors disabled:opacity-70 disabled:cursor-not-allowed">
+                        {isAccountLoading ? "Saving..." : "Save Account"}
                       </button>
                       <p className={`m-0 text-[clamp(12px,0.8vw,16px)] font-semibold ${accountError ? "text-[#9a2d2d]" : "text-[#2f693f]"}`} role="status" aria-live="polite">
                         {accountStatus}
@@ -482,8 +625,8 @@ export default function Profile() {
                     </div>
 
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4 pt-3">
-                      <button type="submit" className="border-0 rounded-[7px] px-5 py-3 text-[clamp(14px,0.9vw,18px)] font-bold text-white bg-[#3f7f56] hover:bg-[#356c49] transition-colors">
-                        Change Password
+                      <button type="submit" disabled={isPasswordLoading} className="border-0 rounded-[7px] px-5 py-3 text-[clamp(14px,0.9vw,18px)] font-bold text-white bg-[#3f7f56] hover:bg-[#356c49] transition-colors disabled:opacity-70 disabled:cursor-not-allowed">
+                        {isPasswordLoading ? "Saving..." : "Change Password"}
                       </button>
                       <p className={`m-0 text-[clamp(12px,0.8vw,16px)] font-semibold ${passwordError ? "text-[#9a2d2d]" : "text-[#2f693f]"}`} role="status" aria-live="polite">
                         {passwordStatus}

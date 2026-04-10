@@ -1,6 +1,8 @@
 import { Camera, Search } from "lucide-react";
 import { FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { register } from "@shared/api";
+import { tokenStore } from "@/lib/auth";
 
 export default function Register() {
   const navigate = useNavigate();
@@ -12,11 +14,12 @@ export default function Register() {
   const [allowHealthInfo, setAllowHealthInfo] = useState(false);
   const [marketingConsent, setMarketingConsent] = useState(true);
   const [statusMessage, setStatusMessage] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
   const validateEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
 
     const trimmedEmail = email.trim();
@@ -41,7 +44,25 @@ export default function Register() {
       return;
     }
 
-    setStatusMessage("Account created successfully.");
+    try {
+      setIsSubmitting(true);
+      const tokens = await register({
+        username: nickname.trim(),
+        email: trimmedEmail,
+        password,
+        password_confirmation: retypePassword,
+      });
+
+      tokenStore.saveTokens(tokens, true);
+      setStatusMessage("Account created successfully.");
+      navigate("/profile");
+    } catch (error) {
+      console.error(error);
+      const message = error instanceof Error ? error.message : "Registration failed.";
+      setStatusMessage(message);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -166,9 +187,10 @@ export default function Register() {
 
               <button
                 type="submit"
-                className="h-[52px] w-full rounded-full bg-[#1db847] text-[26px] font-bold text-white transition hover:bg-[#15963a]"
+                disabled={isSubmitting}
+                className="h-[52px] w-full rounded-full bg-[#1db847] text-[26px] font-bold text-white transition hover:bg-[#15963a] disabled:opacity-60"
               >
-                Sign Up
+                {isSubmitting ? "Creating..." : "Sign Up"}
               </button>
 
               <p className="min-h-[22px] text-[14px] font-medium text-[#365a7d]" aria-live="polite">

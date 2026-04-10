@@ -1,7 +1,4 @@
 # Scan-Fit-website-diploma
-
-# Scan-Fit-website-diploma
-
 ## Как запустить проект локально
 
 ### 1. Требования
