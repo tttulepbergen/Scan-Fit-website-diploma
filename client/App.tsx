@@ -13,6 +13,7 @@ import Search from "@/pages/Search";
 import Profile from "./pages/Profile";
 import Restrictions from "./pages/Restrictions";
 import Register from "./pages/Register";
+import Application from "./pages/Application";
 
 const queryClient = new QueryClient();
 
@@ -27,6 +28,7 @@ const App = () => (
           <Route path="/search" element={<Search />} />
           <Route path="/product/:productId" element={<ProductDetails />} />
           <Route path="/restrictions" element={<Restrictions />} />
+          <Route path="/application" element={<Application />} />
           <Route path="/register" element={<Register />} />
           <Route path="/profile" element={<Profile />} />
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}

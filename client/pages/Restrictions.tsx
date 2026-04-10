@@ -229,7 +229,7 @@ export default function Restrictions() {
 
           <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
             <a href="https://yuka.io/en/team/" className="hover:text-slate-900 transition" title="Team"><Camera size={28} /></a>
-            <a href="https://yuka.io/en/app/" className="hover:text-slate-900 transition">Application</a>
+            <a href="/application" className="hover:text-slate-900 transition">Application</a>
             <button type="button" onClick={() => navigate("/")} className="hover:text-slate-900 transition">Browse</button>
             <button type="button" onClick={() => navigate("/")} className="hover:text-slate-900 transition">Login</button>
           </nav>

@@ -61,6 +61,40 @@ export default function Index() {
   const [isSignUpLoading, setIsSignUpLoading] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+
+  // Camera dropdown state and handlers
+  const [isCameraMenuOpen, setIsCameraMenuOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Закрытие меню по клику вне
+  useEffect(() => {
+    if (!isCameraMenuOpen) return;
+    const onDocumentClick = (event: MouseEvent) => {
+      const menu = document.querySelector('.camera-dropdown-menu');
+      if (menu && !menu.contains(event.target as Node)) {
+        setIsCameraMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDocumentClick);
+    return () => window.removeEventListener('mousedown', onDocumentClick);
+  }, [isCameraMenuOpen]);
+
+  const handleCameraAction = (action: 'take-photo' | 'photo-library' | 'browse-files') => {
+    setIsCameraMenuOpen(false);
+    // Для всех вариантов открываем системное окно выбора файла
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      // Можно добавить предпросмотр или загрузку файла
+      showToast('File selected: ' + file.name);
+    }
+  };
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const signUpEmailInputRef = useRef<HTMLInputElement>(null);
@@ -490,11 +524,55 @@ export default function Index() {
           </button>
 
           <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
-            <a href="https://yuka.io/en/team/" className="hover:text-slate-900 transition" title="Team"><Camera size={28} /></a>
-            <a href="https://yuka.io/en/app/" className="hover:text-slate-900 transition">Application</a>
+            <div className="relative camera-dropdown-menu">
+              <button
+                type="button"
+                className="hover:text-slate-900 transition flex items-center"
+                title="Camera actions"
+                onClick={() => setIsCameraMenuOpen((prev) => !prev)}
+                aria-haspopup="true"
+                aria-expanded={isCameraMenuOpen}
+              >
+                <Camera size={28} />
+              </button>
+              {isCameraMenuOpen && (
+                <div className="absolute left-0 mt-3 w-44 rounded-xl border border-slate-200 bg-white shadow-[0_10px_30px_rgba(0,0,0,0.12)] py-2 z-50">
+                  <button
+                    type="button"
+                    className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
+                    onClick={() => handleCameraAction('take-photo')}
+                  >
+                    Take Photo
+                  </button>
+                  <button
+                    type="button"
+                    className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
+                    onClick={() => handleCameraAction('photo-library')}
+                  >
+                    Photo Library
+                  </button>
+                  <button
+                    type="button"
+                    className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
+                    onClick={() => handleCameraAction('browse-files')}
+                  >
+                    Browse Files
+                  </button>
+                </div>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleFileChange}
+              />
+            </div>
+            <a href="/application" className="hover:text-slate-900 transition">Application</a>
             <button type="button" onClick={toggleBrowse} className="hover:text-slate-900 transition">
               Browse
             </button>
+
             {isAuthenticated ? (
               <div ref={accountMenuRef} className="relative">
                 <button
