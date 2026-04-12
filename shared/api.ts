@@ -351,3 +351,4 @@ export async function fetchProductDetails(params: {
 
   return body;
 }
+

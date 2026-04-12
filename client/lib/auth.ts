@@ -2,6 +2,7 @@ import { AuthTokenResponse } from "@shared/api";
 
 const ACCESS_TOKEN_KEY = "scanfit_access_token";
 const REFRESH_TOKEN_KEY = "scanfit_refresh_token";
+const LEGACY_ACCESS_TOKEN_KEY = "access_token";
 
 type TokenStoreMode = "local" | "session";
 
@@ -26,7 +27,9 @@ export const tokenStore = {
   getAccessToken(): string | null {
     return (
       window.localStorage.getItem(ACCESS_TOKEN_KEY) ||
-      window.sessionStorage.getItem(ACCESS_TOKEN_KEY)
+      window.sessionStorage.getItem(ACCESS_TOKEN_KEY) ||
+      window.localStorage.getItem(LEGACY_ACCESS_TOKEN_KEY) ||
+      window.sessionStorage.getItem(LEGACY_ACCESS_TOKEN_KEY)
     );
   },
 
@@ -40,7 +43,11 @@ export const tokenStore = {
   clear() {
     window.localStorage.removeItem(ACCESS_TOKEN_KEY);
     window.localStorage.removeItem(REFRESH_TOKEN_KEY);
+    window.localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
     window.sessionStorage.removeItem(ACCESS_TOKEN_KEY);
     window.sessionStorage.removeItem(REFRESH_TOKEN_KEY);
+    window.sessionStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
   },
 };
+
+export const hasAuthSession = () => Boolean(tokenStore.getAccessToken());

@@ -1,3 +1,4 @@
+/// <reference types="node" />
 /**
  * Shared code between client and server
  * Useful to share types between client and server
@@ -147,9 +148,10 @@ interface ApiEnvelope<T> {
 const DEFAULT_AUTH_API_BASE = "/api/v1";
 
 const resolveAuthApiBase = () => {
+  // Netlify functions run in Node.js, so use process.env
   const env =
-    typeof import.meta !== "undefined" && import.meta.env
-      ? import.meta.env.VITE_AUTH_API_BASE
+    typeof process !== "undefined" && process.env && process.env.VITE_AUTH_API_BASE
+      ? process.env.VITE_AUTH_API_BASE
       : undefined;
 
   return (env ?? DEFAULT_AUTH_API_BASE).replace(/\/$/, "");

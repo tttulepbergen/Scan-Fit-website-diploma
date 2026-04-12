@@ -1,7 +1,37 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import { Camera, Search, X } from "lucide-react";
-import { BrowseProductsResponse, ProductDetailsData, fetchProductDetails } from "@shared/api";
+import { CameraDropdown } from "@/components/ui/CameraDropdown";
+import { hasAuthSession, tokenStore } from "@/lib/auth";
+import { getStoredRestrictions } from "@/lib/restrictionsStore";
+import { AnalyzeProductPayload } from "@shared/ai";
+import {
+  BrowseProductsResponse,
+  ProductDetailsData,
+  fetchProductDetails,
+  getMeDetails,
+  UserDetailsResponse,
+} from "@shared/api";
+
+// Функция для получения health verdict через правильный endpoint (только JSON)
+async function fetchHealthVerdict({
+  productPayload,
+  accessToken,
+}: {
+  productPayload: any;
+  accessToken: string;
+}): Promise<{ verdict: string }> {
+  const response = await fetch("/api/v1/product/product-scans/request", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(productPayload),
+  });
+  if (!response.ok) throw new Error("Failed to fetch health verdict");
+  return response.json();
+}
 
 type BrowseProduct = BrowseProductsResponse["items"][number];
 
@@ -93,11 +123,20 @@ const NUTRI_RANK: Record<string, number> = {
   e: 4,
 };
 
+// Позволяет отобразить verdict, фото и название, если они переданы через state
 export default function ProductDetails() {
-  const { productId } = useParams<{ productId: string }>();
   const location = useLocation();
+  const locationState = location.state as (ProductDetailsState & {
+    verdict?: string;
+    aiPhotoUrl?: string;
+    aiProductName?: string;
+  }) | null;
+  const [verdict, setVerdict] = useState<string | null>(locationState?.verdict ?? null);
+  const [isVerdictLoading, setIsVerdictLoading] = useState(false);
+  // Для варианта 2: файл, выбранный пользователем через камеру
+  const [userFile, setUserFile] = useState<File | null>(null);
+  const { productId } = useParams<{ productId: string }>();
   const navigate = useNavigate();
-  const locationState = location.state as ProductDetailsState | null;
   const browseProduct = locationState?.browseProduct;
 
   const [isLoading, setIsLoading] = useState(true);
@@ -112,6 +151,8 @@ export default function ProductDetails() {
   const [searchQuery, setSearchQuery] = useState("");
   const [commentInput, setCommentInput] = useState("");
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({ 0: true });
+  const isLoggedIn = hasAuthSession();
+  const accessToken = tokenStore.getAccessToken();
 
   const isLikelyBarcode = (value: string) => /^\d{8,14}$/.test(value.trim());
 
@@ -139,11 +180,18 @@ export default function ProductDetails() {
       setError("");
 
       try {
+        if (!searchName && !barcode) {
+          throw new Error("Product name or barcode required");
+        }
+
         const payload = await fetchProductDetails({
           barcode: barcode || undefined,
           name: searchName || undefined,
           brand: browseProduct?.brand || undefined,
-          calories: browseProduct?.caloriesPerServing,
+          calories:
+            typeof browseProduct?.caloriesPerServing === "number"
+              ? browseProduct.caloriesPerServing
+              : undefined,
         });
 
         setProductData(payload.product);
@@ -161,9 +209,75 @@ export default function ProductDetails() {
     void loadRealProduct();
   }, [barcode, searchName, browseProduct]);
 
-  const productName = browseProduct?.name || productData?.name || "Unknown product";
-  const category = productData?.categories.split(",")[0]?.trim() || "food";
-  const imageUrl = browseProduct?.imageUrl || productData?.image || "";
+  useEffect(() => {
+    if (!isLoggedIn) {
+      setVerdict(null);
+      setIsVerdictLoading(false);
+      return;
+    }
+
+    let ignore = false;
+
+    // Вариант 1: преобразовать imageUrl в файл
+    async function urlToFile(url: string, filename = "product.jpg"): Promise<File> {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      return new File([blob], filename, { type: blob.type });
+    }
+
+
+    const loadVerdict = async () => {
+      setIsVerdictLoading(true);
+      try {
+        // Получаем userInfo (можно доработать под ваши нужды)
+        let userInfo = {};
+        try {
+          const me = await getMeDetails(accessToken);
+          userInfo = me || {};
+        } catch (e) {
+          userInfo = {};
+        }
+
+        // Проверяем imageUrl
+        const imageUrl = browseProduct?.imageUrl || productData?.image || undefined;
+        const isValidImageUrl = imageUrl && typeof imageUrl === "string" && imageUrl.startsWith("http");
+
+        const productPayload = {
+          image_url: isValidImageUrl ? imageUrl : "",
+          user_information: JSON.stringify(userInfo),
+          // ...другие поля, если нужны для AI (оставим только нужные)
+        };
+        if (!productPayload.image_url) {
+          setVerdict("Нет фото для анализа");
+          return;
+        }
+        const response = await fetchHealthVerdict({ productPayload, accessToken });
+        if (!ignore) {
+          setVerdict(response.verdict);
+        }
+      } catch (error) {
+        console.error(error);
+        if (!ignore) {
+          setVerdict("AI verdict unavailable");
+        }
+      } finally {
+        if (!ignore) {
+          setIsVerdictLoading(false);
+        }
+      }
+    };
+
+    void loadVerdict();
+
+    return () => {
+      ignore = true;
+    };
+  }, [accessToken, barcode, browseProduct, isLoggedIn, productData, searchName, userFile]);
+
+  // Если фото и название переданы через state (AI-скан), используем их
+  const productName = locationState?.aiProductName || browseProduct?.name || productData?.name || "Unknown product";
+  const category = productData?.categories?.split(",")[0]?.trim() || "food";
+  const imageUrl = locationState?.aiPhotoUrl || browseProduct?.imageUrl || productData?.image || "";
   const calories = Math.round(
     browseProduct?.caloriesPerServing ??
     productData?.calories ??
@@ -468,7 +582,7 @@ export default function ProductDetails() {
   };
 
   return (
-    <div className="min-h-screen bg-white flex flex-col">
+    <div className="min-h-screen w-full bg-[linear-gradient(to_bottom,#e9eff6_0_48%,#d9eee1_48%_100%)] pb-10 flex flex-col">
       {/* Header */}
       <header className="fixed top-0 left-0 right-0 z-50 bg-white border-b border-slate-100">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-28 flex items-center justify-between gap-6">
@@ -514,7 +628,7 @@ export default function ProductDetails() {
           </button>
 
           <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
-            <a href="https://yuka.io/en/team/" className="hover:text-slate-900 transition" title="Team"><Camera size={28} /></a>
+            <CameraDropdown onFileSelected={setUserFile} />
             <a href="/application" className="hover:text-slate-900 transition">Application</a>
             <button type="button" onClick={() => navigate("/")} className="hover:text-slate-900 transition">Browse</button>
             <button
@@ -532,14 +646,14 @@ export default function ProductDetails() {
       <div className="h-28"></div>
 
       {/* Main Content */}
-      <main className="flex-1 bg-[#f3f4f6] px-4 py-6">
+      <main className="flex-1 bg-transparent px-4 py-6">
         <div className="max-w-[1200px] mx-auto mb-4">
           <button onClick={() => navigate(-1)} className="inline-flex items-center text-[#1f2b46] hover:underline text-base" type="button">
             ← Back to products
           </button>
         </div>
 
-      <div className="max-w-[820px] mx-auto bg-[#f0f0f0] rounded-[18px] p-5 grid grid-cols-1 md:grid-cols-[220px_1fr] gap-5">
+      <div className="max-w-[820px] mx-auto bg-white rounded-[18px] p-5 grid grid-cols-1 md:grid-cols-[220px_1fr] gap-5 shadow">
         {imageUrl ? (
           <img src={imageUrl} alt={productName} className="w-full md:w-[220px] md:h-[220px] object-cover rounded-md bg-[#ddd]" />
         ) : (
@@ -585,7 +699,7 @@ export default function ProductDetails() {
         </div>
       </div>
 
-      <section className="max-w-[820px] mx-auto mt-5 bg-[#efefef] rounded-[18px] px-5 pt-5 pb-3">
+      <section className="max-w-[820px] mx-auto mt-5 bg-white rounded-[18px] px-5 pt-5 pb-3 shadow">
         <h2 className="m-0 mb-5 text-[14px] md:text-[25px] font-extrabold text-[#243048]">Food Grade</h2>
 
         <div className="text-center mb-5">
@@ -650,7 +764,8 @@ export default function ProductDetails() {
         </ul>
       </section>
 
-      <section className="max-w-[820px] mx-auto mt-5 bg-[#efefef] rounded-[16px] px-[18px] pt-4 pb-[14px] text-[#232d3f]">
+
+      <section className="max-w-[820px] mx-auto mt-5 bg-white rounded-[16px] px-[18px] pt-4 pb-[14px] text-[#232d3f] shadow">
         <h2 className="m-0 mb-2 text-[14px] md:text-[25px] font-extrabold">Nutrition Facts</h2>
         <div className="text-[11px] md:text-[24px] mb-2">
           <span className="font-bold">Serving Size:</span> {servingSizeLabel}
@@ -711,7 +826,23 @@ export default function ProductDetails() {
         </div>
       </section>
 
-      <section className="max-w-[820px] mx-auto mt-5 bg-[#efefef] rounded-[16px] px-[18px] pt-4 pb-[14px] text-[#222c3f]">
+      {isLoggedIn && (
+        <section className="max-w-[820px] mx-auto mt-5">
+          <div className="bg-white rounded-[16px] px-[18px] pt-4 pb-[14px] text-[#232d3f] mb-4 shadow">
+            <h2 className="m-0 mb-2 text-[14px] md:text-[25px] font-extrabold">Health Verdict</h2>
+            <div className="text-[15px] md:text-[20px] font-semibold">
+              {isVerdictLoading ? "Анализируется..." : verdict || "AI verdict unavailable"}
+            </div>
+          </div>
+          <div className="rounded-[14px] bg-[#fff7e9] border-l-8 border-[#e95c0b] px-6 py-6 mt-2">
+            <div className="text-[18px] md:text-[22px] font-bold text-[#c2410c]">
+              This information is for educational purposes only and should not be considered medical advice. Always consult a healthcare professional for dietary concerns.
+            </div>
+          </div>
+        </section>
+      )}
+
+      <section className="max-w-[820px] mx-auto mt-5 bg-white rounded-[16px] px-[18px] pt-4 pb-[14px] text-[#222c3f] shadow">
         <h2 className="m-0 text-[14px] md:text-[25px] font-extrabold">Healthier Alternatives</h2>
         <p className="m-0 mt-[2px] mb-[10px] text-[11px] md:text-[24px] text-[#2e3a4f]">
           {alternatives.length} other choices
@@ -742,7 +873,7 @@ export default function ProductDetails() {
         </ul>
       </section>
 
-      <section className="max-w-[820px] mx-auto mt-5 bg-[#efefef] rounded-[16px] px-5 pt-5 pb-6 text-[#1f2b42]">
+      <section className="max-w-[820px] mx-auto mt-5 bg-white rounded-[16px] px-5 pt-5 pb-6 text-[#1f2b42] shadow">
         <h2 className="m-0 mb-4 text-[14px] md:text-[25px] font-extrabold">
           {comments.length} Comments
         </h2>

@@ -5,6 +5,7 @@ import { handleDemo } from "./routes/demo";
 import { handleBrowseProducts, handleBrowseTree } from "./routes/browse";
 import { handleOpenFoodFactsSearch } from "./routes/off-search";
 import { handleProductDetails } from "./routes/product-details";
+import { handleLogin } from "./routes/auth";
 
 export function createServer() {
   const app = express();
@@ -21,6 +22,7 @@ export function createServer() {
   });
 
   app.get("/api/demo", handleDemo);
+  app.post("/api/auth/login", handleLogin);
   app.get("/api/search/products", handleOpenFoodFactsSearch);
   app.get("/api/product/details", handleProductDetails);
   app.get("/api/browse/tree", handleBrowseTree);

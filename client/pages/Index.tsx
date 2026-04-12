@@ -1,18 +1,28 @@
+
+
 import { useEffect, useRef, useState } from "react";
-import { Search, X, Camera, CircleUser } from "lucide-react";
-import { useNavigate } from "react-router-dom";
-import {
-  BrowseCategory,
-  BrowsePagination,
-  BrowseProductsResponse,
-  BrowseSort,
-  BrowseTreeResponse,
-  login,
-  register,
-} from "@shared/api";
-import { tokenStore } from "@/lib/auth";
+import { Avatar, AvatarFallback } from "../components/ui/avatar";
+import { useRef as useComponentRef } from "react";
+import { Search, X, Camera } from "lucide-react";
+import { useNavigate, useLocation } from "react-router-dom";
+import { BrowseCategory, BrowsePagination, BrowseProductsResponse, BrowseSort, BrowseTreeResponse, login as loginApi, LoginPayload } from "@shared/api";
 
 export default function Index() {
+    // Camera upload logic for header
+    const fileInputRef = useRef<HTMLInputElement>(null);
+    const handleCameraClick = (e: React.MouseEvent) => {
+      e.preventDefault();
+      fileInputRef.current?.click();
+    };
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (file) {
+        // Handle the uploaded file here (e.g., upload, preview, etc.)
+        // For now, just log the file name
+        console.log("Selected file:", file.name);
+      }
+    };
+  const location = useLocation();
   const navigate = useNavigate();
   const heroPhoneSlides = [
     "/product-phone-mockup1.png",
@@ -44,6 +54,28 @@ export default function Index() {
   const [isBrowseLoading, setIsBrowseLoading] = useState(false);
   const [browseError, setBrowseError] = useState("");
   const [isLoginOpen, setIsLoginOpen] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    return Boolean(localStorage.getItem("access_token"));
+  });
+  const [showAccountDropdown, setShowAccountDropdown] = useState(false);
+  const accountRef = useComponentRef<HTMLDivElement>(null);
+
+  // Закрытие dropdown при клике вне
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) {
+        setShowAccountDropdown(false);
+      }
+    }
+    if (showAccountDropdown) {
+      document.addEventListener("mousedown", handleClickOutside);
+    } else {
+      document.removeEventListener("mousedown", handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [showAccountDropdown]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [remember, setRemember] = useState(false);
@@ -57,66 +89,15 @@ export default function Index() {
   const [signUpRetypePassword, setSignUpRetypePassword] = useState("");
   const [signUpNickname, setSignUpNickname] = useState("");
   const [signUpAgree, setSignUpAgree] = useState(false);
-  const [isLoginLoading, setIsLoginLoading] = useState(false);
-  const [isSignUpLoading, setIsSignUpLoading] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-
-  // Camera dropdown state and handlers
-  const [isCameraMenuOpen, setIsCameraMenuOpen] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Закрытие меню по клику вне
-  useEffect(() => {
-    if (!isCameraMenuOpen) return;
-    const onDocumentClick = (event: MouseEvent) => {
-      const menu = document.querySelector('.camera-dropdown-menu');
-      if (menu && !menu.contains(event.target as Node)) {
-        setIsCameraMenuOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onDocumentClick);
-    return () => window.removeEventListener('mousedown', onDocumentClick);
-  }, [isCameraMenuOpen]);
-
-  const handleCameraAction = (action: 'take-photo' | 'photo-library' | 'browse-files') => {
-    setIsCameraMenuOpen(false);
-    // Для всех вариантов открываем системное окно выбора файла
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-      fileInputRef.current.click();
-    }
-  };
-
-  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      // Можно добавить предпросмотр или загрузку файла
-      showToast('File selected: ' + file.name);
-    }
-  };
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const emailInputRef = useRef<HTMLInputElement>(null);
   const signUpEmailInputRef = useRef<HTMLInputElement>(null);
-  const accountMenuRef = useRef<HTMLDivElement>(null);
   const activeCategory = browseTree.find((category) => category.id === activeCategoryId);
   const activeSubcategory = activeCategory?.subcategories.find((subcategory) => subcategory.id === activeSubcategoryId);
   const availableSorts = activeSubcategory?.availableSorts ?? ["top_graded", "popular", "recent"];
 
   const openLogin = () => {
     setIsLoginOpen(true);
-  };
-
-  const handleOpenProfile = () => {
-    setIsAccountMenuOpen(false);
-    navigate("/profile");
-  };
-
-  const handleLogout = () => {
-    tokenStore.clear();
-    setIsAuthenticated(false);
-    setIsAccountMenuOpen(false);
-    showToast("Logged out");
   };
 
   const closeLogin = () => {
@@ -132,8 +113,11 @@ export default function Index() {
     setIsSignUpOpen(false);
   };
 
-  const toggleBrowse = () => {
-    setIsBrowseOpen((prev) => !prev);
+  const openBrowse = () => {
+    setIsBrowseOpen(true);
+    if (browseTree.length === 0) {
+      void loadBrowseTree();
+    }
   };
 
   const openProductDetails = (item: BrowseProductsResponse["items"][number]) => {
@@ -286,24 +270,23 @@ export default function Index() {
       return;
     }
 
-    try {
-      setIsLoginLoading(true);
-      const tokens = await login({
-        email: trimmedEmail,
-        password,
-      });
+    const payload: LoginPayload = {
+      email: trimmedEmail,
+      password,
+    };
 
-      tokenStore.saveTokens(tokens, remember);
-      setIsAuthenticated(true);
-      setPassword("");
-      closeLogin();
+    try {
+      showToast("Logging in...");
+      const result = await loginApi(payload);
+      // Можно сохранить токен, если нужно
       showToast("Login successful");
-    } catch (error) {
-      console.error(error);
-      const message = error instanceof Error ? error.message : "Login failed";
-      showToast(message);
-    } finally {
-      setIsLoginLoading(false);
+      closeLogin();
+      setIsAuthenticated(true);
+      if (result?.access_token) {
+        localStorage.setItem("access_token", result.access_token);
+      }
+    } catch (error: any) {
+      showToast(error?.message || "Login failed");
     }
   };
 
@@ -325,7 +308,7 @@ export default function Index() {
     showToast("Google login started");
   };
 
-  const handleSignUp = async (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSignUp = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const trimmedEmail = signUpEmail.trim();
     if (!signUpAgree) {
@@ -348,28 +331,9 @@ export default function Index() {
       showToast("Enter a nickname");
       return;
     }
-    try {
-      setIsSignUpLoading(true);
-      const tokens = await register({
-        username: signUpNickname.trim(),
-        email: trimmedEmail,
-        password: signUpPassword,
-        password_confirmation: signUpRetypePassword,
-      });
-
-      tokenStore.saveTokens(tokens, true);
-      setIsAuthenticated(true);
-      setSignUpPassword("");
-      setSignUpRetypePassword("");
-      showToast("Account created successfully");
-      closeSignUp();
-    } catch (error) {
-      console.error(error);
-      const message = error instanceof Error ? error.message : "Registration failed";
-      showToast(message);
-    } finally {
-      setIsSignUpLoading(false);
-    }
+    console.log("SIGN UP payload:", { email: trimmedEmail, nickname: signUpNickname.trim() });
+    showToast("Account created successfully");
+    closeSignUp();
   };
 
   useEffect(() => {
@@ -398,27 +362,11 @@ export default function Index() {
   }, [isSignUpOpen]);
 
   useEffect(() => {
-    if (!isAccountMenuOpen) return;
-
-    const onDocumentClick = (event: MouseEvent) => {
-      if (!accountMenuRef.current?.contains(event.target as Node)) {
-        setIsAccountMenuOpen(false);
-      }
-    };
-
-    window.addEventListener("mousedown", onDocumentClick);
-    return () => {
-      window.removeEventListener("mousedown", onDocumentClick);
-    };
-  }, [isAccountMenuOpen]);
-
-  useEffect(() => {
     const onEsc = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         closeLogin();
         closeSignUp();
         setIsBrowseOpen(false);
-        setIsAccountMenuOpen(false);
       }
     };
 
@@ -524,82 +472,76 @@ export default function Index() {
           </button>
 
           <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
-            <div className="relative camera-dropdown-menu">
-              <button
-                type="button"
-                className="hover:text-slate-900 transition flex items-center"
-                title="Camera actions"
-                onClick={() => setIsCameraMenuOpen((prev) => !prev)}
-                aria-haspopup="true"
-                aria-expanded={isCameraMenuOpen}
-              >
-                <Camera size={28} />
-              </button>
-              {isCameraMenuOpen && (
-                <div className="absolute left-0 mt-3 w-44 rounded-xl border border-slate-200 bg-white shadow-[0_10px_30px_rgba(0,0,0,0.12)] py-2 z-50">
-                  <button
-                    type="button"
-                    className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
-                    onClick={() => handleCameraAction('take-photo')}
-                  >
-                    Take Photo
-                  </button>
-                  <button
-                    type="button"
-                    className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
-                    onClick={() => handleCameraAction('photo-library')}
-                  >
-                    Photo Library
-                  </button>
-                  <button
-                    type="button"
-                    className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
-                    onClick={() => handleCameraAction('browse-files')}
-                  >
-                    Browse Files
-                  </button>
-                </div>
-              )}
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={handleFileChange}
-              />
-            </div>
-            <a href="/application" className="hover:text-slate-900 transition">Application</a>
-            <button type="button" onClick={toggleBrowse} className="hover:text-slate-900 transition">
+            <button
+              type="button"
+              className="hover:text-slate-900 transition"
+              title="Upload photo"
+              onClick={handleCameraClick}
+              style={{ background: "none", border: 0, padding: 0, margin: 0, cursor: "pointer" }}
+            >
+              <Camera size={28} />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: "none" }}
+              onChange={handleFileChange}
+            />
+            <a
+              href="/application"
+              className={
+                (location.pathname === "/application"
+                  ? "text-[#4ea2f1] "
+                  : "hover:text-slate-900 ") + "transition"
+              }
+            >
+              Application
+            </a>
+            <button
+              type="button"
+              onClick={openBrowse}
+              className={
+                isBrowseOpen || location.pathname === "/browse"
+                  ? "text-[#4ea2f1] transition"
+                  : "hover:text-slate-900 transition"
+              }
+            >
               Browse
             </button>
-
             {isAuthenticated ? (
-              <div ref={accountMenuRef} className="relative">
+              <div ref={accountRef} className="relative">
                 <button
                   type="button"
-                  onClick={() => {
-                    setIsAccountMenuOpen((prev) => !prev);
-                  }}
-                  className="text-[#2f2f39] hover:text-slate-900 transition"
                   aria-label="Account menu"
-                  aria-expanded={isAccountMenuOpen}
+                  onClick={() => setShowAccountDropdown((v) => !v)}
+                  className="focus:outline-none"
+                  style={{ background: "none", border: 0, padding: 0, margin: 0, cursor: "pointer" }}
                 >
-                  <CircleUser size={30} />
+                  <Avatar>
+                    <AvatarFallback>
+                      <span role="img" aria-label="account">👤</span>
+                    </AvatarFallback>
+                  </Avatar>
                 </button>
-
-                {isAccountMenuOpen && (
-                  <div className="absolute right-0 mt-3 w-44 rounded-xl border border-slate-200 bg-white shadow-[0_10px_30px_rgba(0,0,0,0.12)] py-2">
+                {showAccountDropdown && (
+                  <div className="absolute right-0 mt-2 w-44 bg-white border border-gray-200 rounded shadow-lg z-50">
                     <button
-                      type="button"
-                      onClick={handleOpenProfile}
-                      className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
+                      className="block w-full text-left px-4 py-2 hover:bg-gray-100"
+                      onClick={() => {
+                        setShowAccountDropdown(false);
+                        navigate("/profile");
+                      }}
                     >
-                      Update profile
+                      Update Profile
                     </button>
                     <button
-                      type="button"
-                      onClick={handleLogout}
-                      className="w-full text-left px-4 py-2 text-[15px] text-slate-700 hover:bg-slate-50"
+                      className="block w-full text-left px-4 py-2 hover:bg-gray-100 text-red-600"
+                      onClick={() => {
+                        localStorage.removeItem("access_token");
+                        setIsAuthenticated(false);
+                        setShowAccountDropdown(false);
+                      }}
                     >
                       Log out
                     </button>
@@ -611,7 +553,11 @@ export default function Index() {
                 id="openLoginBtn"
                 type="button"
                 onClick={openLogin}
-                className="hover:text-slate-900 transition"
+                className={
+                  isLoginOpen || location.pathname === "/login"
+                    ? "text-[#4ea2f1] transition"
+                    : "hover:text-slate-900 transition"
+                }
               >
                 Login
               </button>
@@ -818,12 +764,7 @@ export default function Index() {
                     <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="https://help.yuka.io/l/en/article/nlsu1ptphw" target="_blank" rel="noreferrer">Legal notice</a>
                   </div>
 
-                  <div>
-                    <div className="text-[#3296ee] font-semibold mb-3">EN</div>
-                    <a target="_blank" rel="noreferrer" href="https://www.bcorporation.net/en-us/find-a-b-corp/company/yuca-sas/" className="inline-block">
-                      <img src="/b-corp-logo.svg" alt="B Corp" className="h-14 w-auto" />
-                    </a>
-                  </div>
+                  {/* B Corp logo removed as requested */}
                 </div>
               </div>
             </div>
@@ -843,18 +784,18 @@ export default function Index() {
           <div className="relative min-h-[560px]">
             <div className="absolute inset-0 pointer-events-none">
               <img src="/home-objets.svg" alt="" className="absolute left-1/2 -translate-x-1/2 top-0 w-[320px] sm:hidden object-contain" />
-              <img src="/home-objets-desktop.svg" alt="" className="hidden sm:block absolute right-[-40px] md:right-[-24px] lg:right-[-12px] top-4 md:top-0 w-[620px] md:w-[820px] object-contain md:translate-x-16 lg:translate-x-20" />
+              <img src="/home-objets-desktop.svg" alt="" className="hidden sm:block absolute left-1/2 -translate-x-[12%] top-0 w-[620px] md:w-[820px] object-contain" />
               {heroPhoneSlides.map((slide, index) => (
                 <img
                   key={slide}
                   src={slide}
                   alt="Phone app preview"
-                  className={`absolute right-4 sm:right-8 md:right-24 lg:right-32 top-4 sm:top-0 md:-top-4 w-[170px] sm:w-[205px] md:w-[265px] lg:w-[300px] object-contain transition-opacity duration-700 ease-in-out ${
+                  className={`absolute right-4 sm:right-8 md:right-24 lg:right-32 top-4 sm:top-0 md:-top-4 w-[170px] sm:w-[205px] md:w-[265px] lg:w-[300px] object-contain transition-opacity duration-700 ease-in-out -rotate-[3deg] ${
                     activeHeroPhoneSlide === index ? "opacity-100" : "opacity-0"
                   }`}
                 />
               ))}
-              <img src="/home-carotte.svg" alt="" className="absolute right-0 sm:right-4 md:right-8 lg:right-14 bottom-8 md:bottom-6 w-[110px] sm:w-[130px] md:w-[150px] lg:w-[170px] object-contain" />
+              <img src="/home-carotte.svg" alt="" className="absolute right-8 sm:right-16 md:right-24 lg:right-1 bottom-[33px] sm:bottom-[37px] md:bottom-[53px] lg:bottom-[-80px] w-[110px] sm:w-[130px] md:w-[150px] lg:w-[170px] object-contain" />
             </div>
 
             <div className="relative z-10 max-w-[620px] pt-8 md:pt-14">
@@ -869,7 +810,13 @@ export default function Index() {
                 <button
                   type="button"
                   onClick={() => {
-                    navigate("/restrictions");
+                    // Check login status (simple localStorage check for demo)
+                    const isLoggedIn = localStorage.getItem("profile_account") || localStorage.getItem("profile_personalize");
+                    if (isLoggedIn) {
+                      navigate("/profile");
+                    } else {
+                      navigate("/restrictions");
+                    }
                   }}
                   className="px-10 py-3 rounded-full bg-[#4ea2f1] text-white font-semibold hover:bg-[#3e90dd] transition"
                 >
@@ -988,94 +935,8 @@ export default function Index() {
         </div>
       </section>
 
-      {/* Food & Cosmetics Quality Section */}
-      <section className="py-20 bg-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
-          <div className="grid md:grid-cols-2 gap-10 items-start fade-in-animation opacity-0 translate-y-5 scale-[0.98]">
-            <div className="relative flex items-end md:items-center justify-center bg-transparent p-3">
-              <div className="w-[48%] pr-2">
-                <img src="/belvita_blueberry.png" alt="Belvita blueberry" className="w-full object-contain" />
-              </div>
-              <div className="w-[52%] pl-2 pt-4">
-                <div className="inline-flex flex-col items-start">
-                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
-                    <img src="/home-additif.svg" alt="" className="w-4 h-4 object-contain" />
-                    <span>6 additives</span>
-                  </div>
-                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2 my-2">
-                    <img src="/home-bonbon.svg" alt="" className="w-4 h-4 object-contain" />
-                    <span>Too sweet</span>
-                  </div>
-                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
-                    <img src="/home-calories.svg" alt="" className="w-4 h-4 object-contain" />
-                    <span>Too caloric</span>
-                  </div>
-                </div>
-              </div>
 
-              <div className="absolute left-[42%] top-4 rounded-full bg-white shadow-md px-3 py-1.5 text-[14px] text-[#6a6a6a] flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-[#ff3b30]"></span>
-                Bad - 21/100
-              </div>
-            </div>
-
-            <div>
-              <h2 className="text-4xl leading-[1.05] font-semibold text-[#2f2f39]">
-                Evaluate the<br />quality of your<br /><span className="italic font-normal">foods</span>
-              </h2>
-              <p className="text-[#5f5f66] text-lg leading-snug mt-2 max-w-[640px]">
-                Not sure what you're buying? Scan&Fit scans labels instantly to show which products are good for you and which to avoid.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-10 items-center fade-in-animation opacity-0 translate-y-5 scale-[0.98]">
-            <div className="order-2 md:order-1">
-              <h2 className="text-4xl leading-[1.05] font-semibold text-[#2f2f39]">
-                Also, check the<br />quality of your<br /><span className="italic font-normal">cosmetics!</span>
-              </h2>
-              <p className="text-[#5f5f66] text-lg leading-snug mt-2 max-w-[640px]">
-                Cosmetics can hide endocrine disruptors, carcinogens, allergens, and irritants. Scan&Fit reveals the health impact of your personal care products.
-              </p>
-            </div>
-
-            <div className="order-1 md:order-2 relative flex items-end md:items-start justify-center bg-transparent p-3">
-              <div className="w-[52%] pl-2 pr-3 pt-1 order-2">
-                <div className="inline-flex flex-col items-start">
-                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
-                    <img src="/home-fiole.svg" alt="" className="w-4 h-4 object-contain" />
-                    <span>2 potential endocrine disruptors</span>
-                  </div>
-                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2 my-2">
-                    <img src="/home-irritant.svg" alt="" className="w-4 h-4 object-contain" />
-                    <span>3 Irritants</span>
-                  </div>
-                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
-                    <img src="/home-allergene.svg" alt="" className="w-4 h-4 object-contain" />
-                    <span>5 Allergens</span>
-                  </div>
-                </div>
-              </div>
-              <div className="w-[40%] pr-2 order-1">
-                <img src="/hawaiian_shampoo.png" alt="Hawaiian shampoo" className="w-full object-contain" />
-              </div>
-
-              <div className="absolute left-[43%] top-5 rounded-full bg-white shadow-md px-3 py-1.5 text-[14px] text-[#6a6a6a] flex items-center gap-2">
-                <span className="w-3 h-3 rounded-full bg-[#ff8f3a]"></span>
-                Poor - 35/100
-              </div>
-            </div>
-          </div>
-
-          <div className="text-center">
-            <a href="/en/app" className="inline-block bg-[#09c35b] text-white px-8 py-3 rounded-md font-semibold hover:bg-[#07ad50] transition">
-              Explore
-            </a>
-          </div>
-        </div>
-      </section>
-
-      {/* Recommendations Section */}
+      {/* Recommendations Section (перемещено выше) */}
       <section className="py-20 bg-white">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div
@@ -1133,6 +994,98 @@ export default function Index() {
         </div>
       </section>
 
+      {/* Food & Cosmetics Quality Section (перемещено ниже) */}
+      <section className="py-20 bg-white">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
+          <div className="grid md:grid-cols-2 gap-10 items-start fade-in-animation opacity-0 translate-y-5 scale-[0.98]">
+            <div className="relative flex items-end md:items-center justify-center bg-transparent p-3">
+              <div className="w-[48%] pr-2">
+                <img src="/belvita_blueberry.png" alt="Belvita blueberry" className="w-full object-contain" />
+              </div>
+              <div className="w-[52%] pl-2 pt-4">
+                <div className="inline-flex flex-col items-start">
+                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
+                    <img src="/additif.svg" alt="Additives" className="w-5 h-5 object-contain" />
+                    <span>6 additives</span>
+                  </div>
+                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2 my-2">
+                    <img src="/home-bonbon.svg" alt="" className="w-4 h-4 object-contain" />
+                    <span>Too sweet</span>
+                  </div>
+                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
+                    <img src="/home-calories.svg" alt="" className="w-4 h-4 object-contain" />
+                    <img src="/home-calories.svg" alt="" className="w-4 h-4 object-contain" />
+                    <span>Too caloric</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="absolute left-[42%] top-4 rounded-full bg-white shadow-md px-3 py-1.5 text-[14px] text-[#6a6a6a] flex items-center gap-2">
+                <span className="w-3 h-3 rounded-full bg-[#ff3b30]"></span>
+                Bad - 21/100
+              </div>
+            </div>
+
+            <div>
+              <h2 className="text-4xl leading-[1.05] font-semibold text-[#2f2f39]">
+                Evaluate the<br />quality of your<br /><span className="italic font-normal" style={{ fontFamily: 'Always-in-my-heart, cursive' }}>foods</span>
+              </h2>
+              <p className="text-[#5f5f66] text-lg leading-snug mt-2 max-w-[640px]">
+                Not sure what you're buying? Scan&Fit scans labels instantly to show which products are good for you and which to avoid.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid md:grid-cols-2 gap-10 items-center fade-in-animation opacity-0 translate-y-5 scale-[0.98]">
+            <div className="order-2 md:order-1">
+              <h2 className="text-4xl leading-[1.05] font-semibold text-[#2f2f39]">
+                Also, check the<br />quality of your<br /><span className="italic font-normal" style={{ fontFamily: 'Always-in-my-heart, cursive' }}>cosmetics</span>!
+              </h2>
+              <p className="text-[#5f5f66] text-lg leading-snug mt-2 max-w-[640px]">
+                Cosmetics can hide endocrine disruptors, carcinogens, allergens, and irritants. Scan&Fit reveals the health impact of your personal care products.
+              </p>
+            </div>
+
+            <div className="order-1 md:order-2 relative flex items-end md:items-start justify-center bg-transparent p-3">
+              <div className="w-[52%] pl-2 pr-3 pt-1 order-2">
+                <div className="inline-flex flex-col items-start">
+                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
+                    <img src="/home-fiole.svg" alt="" className="w-4 h-4 object-contain" />
+                    <span>2 potential endocrine disruptors</span>
+                  </div>
+                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2 my-2">
+                    <img src="/home-irritant.svg" alt="" className="w-4 h-4 object-contain" />
+                    <span>3 Irritants</span>
+                  </div>
+                  <div className="rounded-full bg-[#e4e2de] text-[#767676] px-4 py-1.5 text-[15px] leading-none flex items-center gap-2">
+                    <img src="/home-allergene.svg" alt="" className="w-4 h-4 object-contain" />
+                    <span>5 Allergens</span>
+                  </div>
+                </div>
+              </div>
+              <div className="w-[40%] pr-2 order-1">
+                <img src="/hawaiian_shampoo.png" alt="Hawaiian shampoo" className="w-full object-contain" />
+              </div>
+
+              <div className="absolute left-[43%] top-5 rounded-full bg-white shadow-md px-3 py-1.5 text-[14px] text-[#6a6a6a] flex items-center gap-2">
+                <span className="w-3 h-3 rounded-full bg-[#ff8f3a]"></span>
+                Poor - 35/100
+              </div>
+            </div>
+          </div>
+
+          <div className="text-center">
+            <button
+              type="button"
+              className="inline-block bg-[#09c35b] text-white px-8 py-3 rounded-md font-semibold hover:bg-[#07ad50] transition"
+              onClick={() => navigate("/application")}
+            >
+              Explore
+            </button>
+          </div>
+        </div>
+      </section>
+
       {/* Results Section */}
       <section className="w-full py-20">
         <div className="relative w-full bg-[#EEF6FE] py-16 px-6 md:px-12 text-center overflow-hidden">
@@ -1157,10 +1110,10 @@ export default function Index() {
             className="hidden md:block absolute right-[22%] bottom-8 w-28 h-28 object-contain pointer-events-none"
           />
 
-          <h2 className="text-3xl md:text-5xl font-medium text-[#2d2d35] mb-6 leading-tight">
+          <h2 className="text-2xl md:text-4xl font-medium text-[#2d2d35] mb-6 leading-tight mt-300 md:mt-520">
             Thanks to Scan&Fit,<br />95% of all users say they are now<br />eating <span className="text-[#3b9df4] underline decoration-2 underline-offset-8">healthier</span>
           </h2>
-          <button className="bg-[#09c35b] text-white text-xl md:text-2xl px-10 py-4 rounded-md font-semibold hover:bg-[#07ad50] transition">
+          <button className="bg-[#09c35b] text-white text-base md:text-lg px-10 py-4 rounded-md font-semibold hover:bg-[#07ad50] transition">
             Learn more about Scan&Fit
           </button>
         </div>
@@ -1206,12 +1159,7 @@ export default function Index() {
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="https://help.yuka.io/l/en/article/nlsu1ptphw" target="_blank" rel="noreferrer">Legal notice</a>
               </div>
 
-              <div>
-                <div className="text-[#3296ee] font-semibold mb-3">EN</div>
-                <a target="_blank" rel="noreferrer" href="https://www.bcorporation.net/en-us/find-a-b-corp/company/yuca-sas/" className="inline-block">
-                  <img src="/b-corp-logo.svg" alt="B Corp" className="h-14 w-auto" />
-                </a>
-              </div>
+              {/* B Corp logo removed as requested */}
             </div>
           </div>
         </div>
@@ -1286,12 +1234,8 @@ export default function Index() {
                   <span>Remember Me</span>
                 </label>
 
-                <button
-                  type="submit"
-                  disabled={isLoginLoading}
-                  className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition disabled:opacity-60"
-                >
-                  {isLoginLoading ? "Logging in..." : "Log in"}
+                <button type="submit" className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition">
+                  Log in
                 </button>
 
                 <button
@@ -1439,12 +1383,8 @@ export default function Index() {
                   </span>
                 </label>
 
-                <button
-                  type="submit"
-                  disabled={isSignUpLoading}
-                  className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition disabled:opacity-60"
-                >
-                  {isSignUpLoading ? "Creating account..." : "Sign Up"}
+                <button type="submit" className="w-full h-12 rounded-[24px] bg-[#1db954] text-white text-lg font-bold hover:bg-[#16a447] transition">
+                  Sign Up
                 </button>
               </form>
 

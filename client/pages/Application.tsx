@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Camera, Search } from "lucide-react";
+import { CameraDropdown } from "@/components/ui/CameraDropdown";
 import { useNavigate } from "react-router-dom";
 
 const featureSlides = [
@@ -111,7 +112,7 @@ export default function Application() {
           </button>
 
           <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
-            <a href="https://yuka.io/en/team/" className="hover:text-slate-900 transition" title="Team"><Camera size={28} /></a>
+            <CameraDropdown />
             <a href="/application" className="text-slate-900">Application</a>
             <a href="/" className="hover:text-slate-900 transition">Browse</a>
             <a href="/" className="hover:text-slate-900 transition">Login</a>
@@ -195,7 +196,7 @@ export default function Application() {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-8 md:gap-12">
               <div>
                 <h4 className="text-[#3296ee] font-semibold mb-3">Project</h4>
-                <a className="flex items-center mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/team"><Camera size={24} /></a>
+                <CameraDropdown />
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/independence">Independence</a>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/blog">Blog</a>
               </div>

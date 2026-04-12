@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Camera, Search } from "lucide-react";
+import { CameraDropdown } from "@/components/ui/CameraDropdown";
 import { useNavigate } from "react-router-dom";
 import { changePassword, getMeDetails, updateMeasure, updateUser } from "@shared/api";
 import { tokenStore } from "@/lib/auth";
@@ -339,7 +340,7 @@ export default function Profile() {
           </button>
 
           <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
-            <a href="https://yuka.io/en/team/" className="hover:text-slate-900 transition" title="Team"><Camera size={28} /></a>
+            <CameraDropdown />
             <a href="/application" className="hover:text-slate-900 transition">Application</a>
             <a href="/" className="hover:text-slate-900 transition">Browse</a>
             <a href="/" className="hover:text-slate-900 transition">Login</a>

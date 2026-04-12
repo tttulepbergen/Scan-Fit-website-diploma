@@ -1,308 +1,322 @@
 import { useState } from "react";
-import { Camera, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-
-const restrictionData: Record<string, string[]> = {
-  Diets: [
-    "Alpha gal",
-    "Anti-inflammatory diet",
-    "Autoimmune protocol (AIP)",
-    "Breastfeeding",
-    "Caffeine free",
-    "Candida overgrowth",
-    "Citric acid intolerance",
-    "Emulsifier free",
-    "Eosinophilic esophagitis",
-    "Fructose free",
-    "GERD",
-    "Gluten free",
-    "Gut friendly",
-    "Interstitial cystitis",
-    "Lactose free",
-    "Latex free",
-    "Low FODMAP",
-    "Low histamine",
-    "Low iodine",
-    "Low residue",
-    "Mediterranean diet",
-    "Mold detox",
-    "Oral allergy syndrome",
-    "Paleo",
-    "Pescatarian",
-    "Plantricious",
-    "Polycystic ovary syndrome (PCOS)",
-    "Pregnancy",
-    "Seed oil free",
-    "Vegan",
-    "Vegetarian",
-    "30 whole days",
-  ],
-  "Medical Conditions": [
-    "Celiac disease",
-    "Crohn's disease",
-    "Ulcerative colitis",
-    "IBS",
-    "SIBO",
-    "Diabetes",
-    "Prediabetes",
-    "Kidney disease",
-    "High blood pressure",
-    "High cholesterol",
-    "Hashimoto's",
-    "PCOS",
-    "GERD",
-    "Migraines",
-  ],
-  "Allergens & Avoidances": [
-    "Peanuts",
-    "Tree nuts",
-    "Dairy",
-    "Eggs",
-    "Soy",
-    "Wheat",
-    "Fish",
-    "Shellfish",
-    "Sesame",
-    "Mustard",
-    "Corn",
-    "Nightshades",
-    "Artificial sweeteners",
-    "Food dyes",
-    "Preservatives",
-    "Alcohol",
-  ],
-};
-
-const alphaGalOptions = [
-  "Mammalian meats",
-  "Mammalian by-products",
-  "Dairy products",
-  "Gelatin",
-  "Carrageenan & algae",
-];
-
-const itemOptionsMap: Record<string, string[]> = {
-  "Diets::Alpha gal": alphaGalOptions,
-};
+import { restrictionsJson } from "@/lib/restrictions.json";
+import { useRestrictionSchema, RestrictionItem } from "@/lib/restrictionSchema";
+import { buildStoredRestrictions, saveRestrictions } from "@/lib/restrictionsStore";
 
 type ActiveItem = {
-  group: string;
-  label: string;
+  categoryId: string;
+  item: RestrictionItem;
 };
+
+type SeverityLevel = 0 | 1 | 2;
+
+const SEVERITY_OPTIONS: { level: SeverityLevel; label: string; desc: string }[] = [
+  { level: 0, label: "Preference", desc: "I generally try to avoid this." },
+  { level: 1, label: "Strict preference", desc: "I strongly prefer to avoid this." },
+  { level: 2, label: "Intolerance", desc: "I strictly follow this restriction." },
+];
 
 export default function Restrictions() {
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState("");
+
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [activeItem, setActiveItem] = useState<ActiveItem | null>(null);
-  const [optionSelectionsByItem, setOptionSelectionsByItem] = useState<Record<string, string[]>>({});
-  const [severityByItem, setSeverityByItem] = useState<Record<string, number>>({});
-  const [draftOptions, setDraftOptions] = useState<Set<string>>(new Set());
-  const [draftSeverity, setDraftSeverity] = useState(100);
+  const [draftSelection, setDraftSelection] = useState<string[]>([]);
+  const [draftSeverity, setDraftSeverity] = useState<SeverityLevel>(0);
+  const [checkSelectionsByItem, setCheckSelectionsByItem] = useState<Record<string, string[]>>({});
+  const [severityByItem, setSeverityByItem] = useState<Record<string, SeverityLevel>>({});
+  const categories = useRestrictionSchema(restrictionsJson);
 
-  const selectedCount = selected.size;
-
-  const toggleChip = (group: string, label: string) => {
-    const key = `${group}::${label}`;
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
-  };
-
-  const openItemModal = (group: string, label: string) => {
-    const key = `${group}::${label}`;
-    const options = itemOptionsMap[key];
-
-    if (options) {
-      const savedOptions = optionSelectionsByItem[key] ?? [];
-      setDraftOptions(new Set(savedOptions));
-    } else {
-      setDraftSeverity(severityByItem[key] ?? 100);
+  const handleItemClick = (categoryId: string, item: RestrictionItem) => {
+    const key = `${categoryId}::${item.id}`;
+    if (item.ui_type === "simple_toggle") {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        next.has(key) ? next.delete(key) : next.add(key);
+        return next;
+      });
+    } else if (item.ui_type === "selection_modal") {
+      setDraftSelection(checkSelectionsByItem[key] ?? []);
+      setActiveItem({ categoryId, item });
+    } else if (item.ui_type === "severity_slider") {
+      setDraftSeverity(severityByItem[key] ?? 0);
+      setActiveItem({ categoryId, item });
     }
-
-    setActiveItem({ group, label });
   };
 
-  const closeModal = () => {
-    setActiveItem(null);
-  };
-
-  const updateChipSelection = (group: string, label: string, makeSelected: boolean) => {
-    const key = `${group}::${label}`;
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (makeSelected) {
-        next.add(key);
-      } else {
-        next.delete(key);
-      }
-      return next;
-    });
-  };
-
-  const activeKey = activeItem ? `${activeItem.group}::${activeItem.label}` : "";
-  const activeOptions = activeKey ? itemOptionsMap[activeKey] : undefined;
-  const isSelectionModal = Boolean(activeOptions);
-  const isAllActiveOptionsSelected = activeOptions ? draftOptions.size === activeOptions.length : false;
-
-  const toggleDraftOption = (option: string) => {
-    setDraftOptions((prev) => {
-      const next = new Set(prev);
-      if (next.has(option)) {
-        next.delete(option);
-      } else {
-        next.add(option);
-      }
-      return next;
-    });
-  };
+  const closeModal = () => setActiveItem(null);
 
   const saveActiveItem = () => {
-    if (!activeItem) {
-      return;
-    }
+    if (!activeItem) return;
+    const { categoryId, item } = activeItem;
+    const key = `${categoryId}::${item.id}`;
 
-    const key = `${activeItem.group}::${activeItem.label}`;
-    if (activeOptions) {
-      const nextOptions = Array.from(draftOptions);
-      setOptionSelectionsByItem((prev) => ({ ...prev, [key]: nextOptions }));
-      updateChipSelection(activeItem.group, activeItem.label, nextOptions.length > 0);
-      closeModal();
-      return;
+    if (item.ui_type === "selection_modal") {
+      setCheckSelectionsByItem((prev) => ({ ...prev, [key]: draftSelection }));
+      setSelected((prev) => {
+        const next = new Set(prev);
+        draftSelection.length > 0 ? next.add(key) : next.delete(key);
+        return next;
+      });
+    } else if (item.ui_type === "severity_slider") {
+      setSeverityByItem((prev) => ({ ...prev, [key]: draftSeverity }));
+      setSelected((prev) => {
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
     }
-
-    setSeverityByItem((prev) => ({ ...prev, [key]: draftSeverity }));
-    updateChipSelection(activeItem.group, activeItem.label, true);
     closeModal();
   };
 
+  const allOptionsCount = activeItem?.item?.sub_options?.length ?? 0;
+  const allSelected = draftSelection.length === allOptionsCount && allOptionsCount > 0;
+
+  const toggleSelectAll = () => {
+    if (!activeItem?.item?.sub_options) return;
+    setDraftSelection(allSelected ? [] : activeItem.item.sub_options.map((o) => o.id));
+  };
+
+  const currentSeverity = SEVERITY_OPTIONS[draftSeverity];
+  const trackFillWidth = draftSeverity === 0 ? "0%" : draftSeverity === 1 ? "50%" : "100%";
+  const handleContinue = () => {
+    const restrictions = buildStoredRestrictions({
+      categories,
+      selected,
+      checkSelectionsByItem,
+      severityByItem,
+    });
+
+    saveRestrictions(restrictions);
+    navigate("/");
+  };
+
   return (
-    <div className="min-h-screen bg-[linear-gradient(to_bottom,#e9eff6_0_50%,#d9eee1_50%_100%)] text-[#0f1115] font-['Avenir_Next','Nunito_Sans','Segoe_UI',sans-serif]">
+    <div className="min-h-screen flex flex-col justify-between bg-[linear-gradient(to_bottom,#e9eff6_0_48%,#d9eee1_48%_100%)]">
+      {/* Header from Index */}
       <header className="fixed top-0 left-0 right-0 z-50 bg-white border-b border-slate-100">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-28 flex items-center justify-between gap-6">
           <a href="/" className="inline-flex items-center shrink-0">
             <img src="/yuka-logo.svg" alt="Scan&Fit" className="h-14 w-auto" />
           </a>
-
           <div className="hidden lg:flex items-center flex-1 max-w-[600px]">
             <div className="relative w-full">
               <input
                 type="text"
                 placeholder="Search products by name or barcode number"
-                value={searchQuery}
-                onChange={(event) => {
-                  setSearchQuery(event.target.value);
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    const query = searchQuery.trim() || "snickers";
-                    navigate(`/search?query=${encodeURIComponent(query)}`);
-                  }
-                }}
                 className="w-full h-12 pl-6 pr-14 text-base text-slate-500 placeholder:text-slate-400 border-2 border-[#4b5679] rounded-full bg-white/70 focus:outline-none focus:ring-0"
+                // No search logic for now
               />
               <button
                 type="button"
-                onClick={() => {
-                  const query = searchQuery.trim() || "snickers";
-                  navigate(`/search?query=${encodeURIComponent(query)}`);
-                }}
                 className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 bg-[#4ea2f1] text-white rounded-full flex items-center justify-center hover:bg-[#3e90dd] transition"
               >
-                <Search size={22} strokeWidth={2.75} />
+                <svg width="22" height="22" strokeWidth="2.75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
               </button>
             </div>
           </div>
-
-          <button className="lg:hidden w-10 h-10 flex flex-col justify-center gap-1.5" aria-label="Toggle navigation" type="button">
-            <span className="h-0.5 w-6 bg-slate-700 rounded"></span>
-            <span className="h-0.5 w-6 bg-slate-700 rounded"></span>
-            <span className="h-0.5 w-6 bg-slate-700 rounded"></span>
-          </button>
-
           <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
-            <a href="https://yuka.io/en/team/" className="hover:text-slate-900 transition" title="Team"><Camera size={28} /></a>
+            <div className="relative camera-dropdown-menu">
+              <button
+                type="button"
+                className="hover:text-slate-900 transition flex items-center"
+                title="Camera actions"
+              >
+                <svg width="28" height="28" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2" /><circle cx="12" cy="13" r="4" /><path d="M5 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" /></svg>
+              </button>
+            </div>
             <a href="/application" className="hover:text-slate-900 transition">Application</a>
-            <button type="button" onClick={() => navigate("/")} className="hover:text-slate-900 transition">Browse</button>
-            <button type="button" onClick={() => navigate("/")} className="hover:text-slate-900 transition">Login</button>
+            <button type="button" className="hover:text-slate-900 transition">Browse</button>
+            <button id="openLoginBtn" type="button" className="hover:text-slate-900 transition">Login</button>
           </nav>
         </div>
       </header>
-
       <div className="h-28 bg-white"></div>
 
-      <main className="px-4 py-8 md:py-10">
-        <div className="w-full max-w-[760px] mx-auto animate-[fadeUp_420ms_ease-out]">
-        <h1 className="text-center font-semibold text-[24px] md:text-[32px] leading-[1.08] tracking-[-0.03em]">
-          What are your dietary
-          <br />
-          restrictions?
-        </h1>
-
-        <p className="mt-4 text-center text-[#4a5568] font-medium text-[11px] md:text-[16px] leading-[1.35] max-w-[680px] mx-auto">
-          Don't see your restrictions here? No worries. You can pick from 2,800+ ingredients later!
-        </p>
-
-        <div className="mt-8 grid gap-6">
-          {Object.entries(restrictionData).map(([group, items]) => (
-            <section key={group}>
-              <h2 className="m-0 mb-3 text-[22px] leading-[1.2] font-semibold">{group}</h2>
-              <div className="flex flex-wrap gap-3">
-                {items.map((item) => {
-                  const key = `${group}::${item}`;
-                  const isSelected = selected.has(key);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => {
-                        openItemModal(group, item);
-                      }}
-                      aria-pressed={isSelected}
-                      className={[
-                        "inline-flex items-center gap-2 rounded-xl border px-3.5 py-3 text-[18px] leading-none transition-all",
-                        "hover:-translate-y-px",
-                        isSelected
-                          ? "bg-[#0f1115] text-white border-[#0f1115]"
-                          : "bg-[#f8f8fa] text-[#0f1115] border-[#cbced6] hover:bg-[#e8eaef]",
-                      ].join(" ")}
-                    >
-                      <span>{item}</span>
-                      <span className="inline-block w-2.5 h-2.5 border-r-2 border-b-2 border-current rotate-45 -translate-y-px opacity-80" />
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          ))}
+      <main className="pt-10 pb-20 px-4 flex-1">
+        <div className="max-w-[760px] mx-auto">
+          <h1 className="text-center text-[36px] font-bold leading-tight mb-3">
+            What are your dietary restrictions?
+          </h1>
+          <p className="text-center text-gray-500 text-[15px] mb-10">
+            Don't see your restrictions here? No worries. You can pick from 2,800+ ingredients later!
+          </p>
+          <div className="space-y-8">
+            {categories.map((category) => (
+              <section key={category.category_id}>
+                <h2 className="text-[18px] font-bold mb-4">{category.category_name}</h2>
+                <div className="flex flex-wrap gap-[10px]">
+                  {category.items.map((item) => {
+                    const key = `${category.category_id}::${item.id}`;
+                    const isSelected = selected.has(key);
+                    const hasChevron = item.ui_type !== "simple_toggle";
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => handleItemClick(category.category_id, item)}
+                        className={`flex items-center gap-2 px-4 py-2 rounded-full border-[1.5px] text-[14px] font-medium transition-all ${
+                          isSelected
+                            ? "bg-black text-white border-black"
+                            : "bg-white text-black border-gray-300 hover:border-gray-500"
+                        }`}
+                      >
+                        {item.name}
+                        {hasChevron && (
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" style={{ opacity: isSelected ? 0.7 : 0.4 }}>
+                            <path d="M2 3.5L5 6.5L8 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={handleContinue}
+            className="w-full mt-10 py-4 bg-black text-white font-semibold text-[16px] rounded-full hover:bg-gray-900 transition-all"
+          >
+            Continue to more options
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            navigate("/register");
-          }}
-          className="block w-full max-w-[520px] mx-auto mt-8 h-[58px] rounded-full border-[3px] border-[#0f1115] bg-white text-[12px] md:text-[18px] font-extrabold tracking-[-0.01em] shadow-[0_16px_40px_rgba(15,17,21,0.08)] hover:-translate-y-0.5 transition-transform"
-        >
-          Continue to more options
-        </button>
-
-        <p className="mt-3 min-h-[20px] text-[15px] text-[#2f3a4f]">
-          {selectedCount === 0 ? "No options selected yet." : `Selected ${selectedCount} option${selectedCount === 1 ? "" : "s"}.`}
-        </p>
-        </div>
-
-        <style>{`@keyframes fadeUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }`}</style>
       </main>
 
-      <footer className="bg-white pt-12 overflow-hidden mt-8">
+      {/* MODAL */}
+      {activeItem && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4"
+          onClick={closeModal}
+        >
+          <div
+            className="bg-white w-full max-w-[480px] rounded-3xl p-7 shadow-2xl flex flex-col max-h-[90vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex justify-between items-center mb-5">
+              <h3 className="text-[24px] font-bold text-black">{activeItem.item.name}</h3>
+              <button
+                onClick={closeModal}
+                className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 hover:bg-gray-200 text-[16px]"
+              >
+                ✕
+              </button>
+            </div>
+            {/* SELECTION MODAL */}
+            {activeItem.item.ui_type === "selection_modal" && (
+              <>
+                <p className="text-[15px] text-gray-600 mb-1">Which of these do you avoid?</p>
+                {activeItem.item.hint && (
+                  <p className="text-[13px] text-gray-400 mb-3">{activeItem.item.hint}</p>
+                )}
+                <div className="overflow-y-auto flex-1 border-t border-b border-gray-100 mb-5">
+                  <label className="flex items-center gap-3 px-1 py-3 border-b border-gray-50 cursor-pointer hover:bg-gray-50">
+                    <input type="checkbox" className="w-5 h-5 accent-black" checked={allSelected} onChange={toggleSelectAll} />
+                    <span className="text-[15px] font-semibold text-black">Select all</span>
+                  </label>
+                  {activeItem.item.sub_options?.map((opt) => (
+                    <label
+                      key={opt.id}
+                      className="flex items-center gap-3 px-1 py-3 border-b border-gray-50 cursor-pointer hover:bg-gray-50 last:border-none"
+                    >
+                      <input
+                        type="checkbox"
+                        className="w-5 h-5 accent-black"
+                        checked={draftSelection.includes(opt.id)}
+                        onChange={(e) => {
+                          if (e.target.checked) setDraftSelection([...draftSelection, opt.id]);
+                          else setDraftSelection(draftSelection.filter((id) => id !== opt.id));
+                        }}
+                      />
+                      <span className="text-[15px] text-black flex-1">{opt.name}</span>
+                      <span className="w-5 h-5 rounded-full border-[1.5px] border-gray-300 flex items-center justify-center text-[11px] text-gray-400">
+                        i
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                <button
+                  onClick={saveActiveItem}
+                  className="w-full py-4 bg-[#d6f55e] text-black font-bold text-[17px] rounded-full hover:brightness-95 transition-all"
+                >
+                  Save
+                </button>
+              </>
+            )}
+            {/* SEVERITY SLIDER — 3 discrete steps */}
+            {activeItem.item.ui_type === "severity_slider" && (
+              <>
+                <p className="text-[15px] text-gray-600 mb-4">How severe is this restriction?</p>
+                <div className="bg-[#f8f8f8] rounded-2xl p-6 mb-5">
+                  <p className="text-[17px] font-bold text-black mb-1">{currentSeverity.label}</p>
+                  <p className="text-[14px] text-gray-500 mb-8">{currentSeverity.desc}</p>
+                  {/* 3-stop discrete track */}
+                  <div className="relative flex items-center" style={{ height: 28 }}>
+                    {/* Background track */}
+                    <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 h-[6px] rounded-full bg-gray-200" />
+                    {/* Filled track */}
+                    <div
+                      className="absolute left-0 top-1/2 -translate-y-1/2 h-[6px] rounded-full transition-all duration-200"
+                      style={{
+                        width: trackFillWidth,
+                        background: "linear-gradient(to right, #f5a623, #c94040)",
+                      }}
+                    />
+                    {/* 3 clickable dots */}
+                    {SEVERITY_OPTIONS.map((opt) => {
+                      const isActive = draftSeverity === opt.level;
+                      const leftPos = opt.level === 0 ? "0%" : opt.level === 1 ? "50%" : "100%";
+                      return (
+                        <button
+                          key={opt.level}
+                          onClick={() => setDraftSeverity(opt.level)}
+                          className="absolute z-10 transition-all duration-150"
+                          style={{
+                            left: leftPos,
+                            transform: "translateX(-50%)",
+                            width: isActive ? 28 : 22,
+                            height: isActive ? 28 : 22,
+                            borderRadius: "50%",
+                            background: isActive ? "#5c4ef5" : "#fff",
+                            border: isActive ? "2px solid #5c4ef5" : "2px solid #ccc",
+                            boxShadow: isActive ? "0 2px 8px rgba(92,78,245,0.35)" : "none",
+                            cursor: "pointer",
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                  {/* Labels under each stop */}
+                  <div className="flex justify-between mt-4">
+                    {SEVERITY_OPTIONS.map((opt) => (
+                      <span
+                        key={opt.level}
+                        className="text-[12px] font-medium transition-colors duration-150"
+                        style={{
+                          color: draftSeverity === opt.level ? "#111" : "#aaa",
+                          width: "33.33%",
+                          textAlign: opt.level === 0 ? "left" : opt.level === 1 ? "center" : "right",
+                        }}
+                      >
+                        {opt.label}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  onClick={saveActiveItem}
+                  className="w-full py-4 bg-[#d6f55e] text-black font-bold text-[17px] rounded-full hover:brightness-95 transition-all"
+                >
+                  Save selection
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+      {/* Footer from Index */}
+      <footer className="bg-white pt-12 overflow-hidden">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex flex-col lg:flex-row lg:justify-between gap-10">
             <div className="text-center lg:text-left">
@@ -318,29 +332,27 @@ export default function Restrictions() {
                 </a>
               </div>
             </div>
-
             <div className="grid grid-cols-2 md:grid-cols-4 gap-8 md:gap-12">
               <div>
                 <h4 className="text-[#3296ee] font-semibold mb-3">Project</h4>
-                <a className="flex items-center mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/team"><Camera size={24} /></a>
+                <a className="flex items-center mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/team">
+                  <svg width="24" height="24" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2" /><circle cx="12" cy="13" r="4" /><path d="M5 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" /></svg>
+                </a>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/independence">Independence</a>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/blog">Blog</a>
               </div>
-
               <div>
                 <h4 className="text-[#3296ee] font-semibold mb-3">Application</h4>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/app">Features</a>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/premium-member">Premium version</a>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="https://help.yuka.io/l/en">Questions ?</a>
               </div>
-
               <div>
                 <h4 className="text-[#3296ee] font-semibold mb-3">Useful links</h4>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/contact">Contact us</a>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/press">Press</a>
                 <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="https://help.yuka.io/l/en/article/nlsu1ptphw" target="_blank" rel="noreferrer">Legal notice</a>
               </div>
-
               <div>
                 <div className="text-[#3296ee] font-semibold mb-3">EN</div>
                 <a target="_blank" rel="noreferrer" href="https://www.bcorporation.net/en-us/find-a-b-corp/company/yuca-sas/" className="inline-block">
@@ -350,119 +362,12 @@ export default function Restrictions() {
             </div>
           </div>
         </div>
-
         <div className="mt-8">
           <img src="/footer_mobile.svg" alt="Footer background mobile" className="block sm:hidden w-full h-auto" />
           <img src="/footer_tablet.svg" alt="Footer background tablet" className="hidden sm:block lg:hidden w-full h-auto" />
           <img src="/footer_desktop.svg" alt="Footer background desktop" className="hidden lg:block w-full h-auto" />
         </div>
       </footer>
-
-      {activeItem && (
-        <div className="fixed inset-0 z-[120] bg-black/35 flex items-center justify-center p-4" onClick={closeModal}>
-          {isSelectionModal ? (
-            <div className="w-full max-w-[640px] rounded-[10px] bg-white shadow-xl px-5 py-4" onClick={(event) => event.stopPropagation()}>
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-[40px] leading-none font-semibold text-[#1b1d22] flex items-center gap-2">
-                  {activeItem.label}
-                  <span className="text-[#a2a7b0] text-[20px]">i</span>
-                </h3>
-                <button type="button" className="text-[36px] leading-none text-[#1f232b]" onClick={closeModal}>x</button>
-              </div>
-
-              <p className="mt-4 text-[30px] leading-tight font-semibold text-[#1b1d22]">Which of these do you avoid?</p>
-              <p className="mt-2 text-[18px] leading-snug text-[#717b8a]">
-                New to {activeItem.label}? Select all options below to be safe. Otherwise, pick your triggers.
-              </p>
-
-              <div className="mt-4 border-t border-[#dde1e7]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraftOptions(isAllActiveOptionsSelected ? new Set() : new Set(activeOptions));
-                  }}
-                  className="w-full flex items-center gap-3 py-3 text-left border-b border-[#dde1e7]"
-                >
-                  <span className={`w-6 h-6 rounded-[6px] border border-[#bcc3cf] ${isAllActiveOptionsSelected ? "bg-[#d6ee56] border-[#d6ee56]" : "bg-white"}`} />
-                  <span className="text-[32px] leading-none text-[#1b1d22]">Select all</span>
-                </button>
-
-                {activeOptions?.map((option) => {
-                  const checked = draftOptions.has(option);
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      onClick={() => toggleDraftOption(option)}
-                      className="w-full flex items-center justify-between gap-4 py-3 text-left border-b border-[#dde1e7]"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className={`w-6 h-6 rounded-[6px] border border-[#bcc3cf] ${checked ? "bg-[#d6ee56] border-[#d6ee56]" : "bg-white"}`} />
-                        <span className="text-[30px] leading-none text-[#1b1d22]">{option}</span>
-                      </div>
-                      <span className="text-[#a2a7b0] text-[22px]">i</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={saveActiveItem}
-                className="mt-4 w-full h-[62px] rounded-full bg-[#d6ee56] text-[32px] font-semibold text-[#111]"
-              >
-                Save
-              </button>
-            </div>
-          ) : (
-            <div className="w-full max-w-[640px] rounded-[10px] bg-white shadow-xl px-5 py-4" onClick={(event) => event.stopPropagation()}>
-              <div className="flex items-center justify-between gap-3">
-                <h3 className="text-[40px] leading-none font-semibold text-[#1b1d22] flex items-center gap-2">
-                  {activeItem.label}
-                  <span className="text-[#a2a7b0] text-[20px]">i</span>
-                </h3>
-                <button type="button" className="text-[36px] leading-none text-[#1f232b]" onClick={closeModal}>x</button>
-              </div>
-
-              <p className="mt-4 text-[30px] leading-tight font-semibold text-[#1b1d22]">How severe is this restriction?</p>
-
-              <div className="mt-4 rounded-[8px] bg-[#f7f7f8] border border-[#eceef2] p-4">
-                <p className="text-[28px] font-semibold leading-none">Intolerance</p>
-                <p className="mt-2 text-[14px] md:text-[18px] leading-snug text-[#2e3138]">I strictly follow {activeItem.label.toLowerCase()}.</p>
-
-                <div className="mt-4">
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={draftSeverity}
-                    onChange={(event) => setDraftSeverity(Number(event.target.value))}
-                    className="w-full accent-[#6f52ff]"
-                  />
-                </div>
-
-                <div className="mt-1 flex items-center justify-between text-[14px] md:text-[17px] text-[#2f3138]">
-                  <span>Preference</span>
-                  <span>Intolerance</span>
-                </div>
-
-                <div className="mt-3 flex justify-center">
-                  <span className="inline-flex items-center gap-2 text-[14px] md:text-[16px] text-[#7e8592] bg-[#f0f1f4] rounded-full px-3 py-1.5">Drag to edit</span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={saveActiveItem}
-                className="mt-4 w-full h-[62px] rounded-full bg-[#d6ee56] text-[30px] md:text-[32px] font-semibold text-[#111]"
-              >
-                Save selection
-              </button>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }
