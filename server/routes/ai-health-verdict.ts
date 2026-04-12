@@ -1,43 +1,21 @@
 import { RequestHandler } from "express";
 import {
-  AnalyzeProductPayload,
-  buildHealthInfo,
   buildUserInformation,
   HealthVerdictResponse,
   StoredRestrictionSelection,
+  AnalyzeProductPayload,
 } from "../../shared/ai";
 import { UserDetailsResponse } from "../../shared/api";
 
-const AI_ANALYZE_URL = "http://46.101.137.109:8001/analyze-scan";
-const AI_TIMEOUT_MS = 20000;
+// AI-сервис поддерживает /analyze-scan-url — принимает image_url как JSON
+// Не нужно скачивать файл — AI сам скачает картинку по URL
+const AI_ANALYZE_URL_ENDPOINT = "http://46.101.137.109:8001/analyze-scan-url";
+const AI_TIMEOUT_MS = 60000;
 
 type AnalyzeVerdictRequest = {
   product: AnalyzeProductPayload;
   userDetails?: UserDetailsResponse | null;
   restrictions?: StoredRestrictionSelection[];
-};
-
-const sanitizeFileName = (value: string) =>
-  value
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "product-image";
-
-const fetchImageAsFile = async (imageUrl: string, productName?: string) => {
-  const response = await fetch(imageUrl);
-  if (!response.ok) {
-    throw new Error(`Failed to download product image: ${response.status}`);
-  }
-
-  const blob = await response.blob();
-  const contentType = response.headers.get("content-type") || blob.type || "image/jpeg";
-  const extension = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
-
-  return {
-    blob,
-    filename: `${sanitizeFileName(productName ?? "product")}.${extension}`,
-  };
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -48,46 +26,23 @@ const extractVerdict = (payload: unknown): string | null => {
     const trimmed = payload.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
-
   if (Array.isArray(payload)) {
     for (const item of payload) {
-      const verdict = extractVerdict(item);
-      if (verdict) {
-        return verdict;
-      }
+      const v = extractVerdict(item);
+      if (v) return v;
     }
     return null;
   }
-
-  if (!isRecord(payload)) {
-    return null;
-  }
-
-  const preferredKeys = [
-    "health_verdict",
-    "healthVerdict",
-    "verdict",
-    "analysis",
-    "summary",
-    "message",
-    "result",
-    "response",
-  ];
-
+  if (!isRecord(payload)) return null;
+  const preferredKeys = ["verdict", "health_verdict", "healthVerdict", "analysis", "summary", "message", "result", "response"];
   for (const key of preferredKeys) {
-    const verdict = extractVerdict(payload[key]);
-    if (verdict) {
-      return verdict;
-    }
+    const v = extractVerdict(payload[key]);
+    if (v) return v;
   }
-
   for (const value of Object.values(payload)) {
-    const verdict = extractVerdict(value);
-    if (verdict) {
-      return verdict;
-    }
+    const v = extractVerdict(value);
+    if (v) return v;
   }
-
   return null;
 };
 
@@ -100,49 +55,35 @@ export const handleAiHealthVerdict: RequestHandler = async (req, res) => {
     return;
   }
 
+  const imageUrl = product.imageUrl;
+  if (!imageUrl || !imageUrl.startsWith("http")) {
+    res.status(400).json({ message: "Valid image URL is required" });
+    return;
+  }
+
   try {
-    const formData = new FormData();
+    const userInformation = buildUserInformation({
+      details: body.userDetails ?? undefined,
+      restrictions: body.restrictions ?? [],
+    });
 
-    if (product.imageUrl) {
-      try {
-        const file = await fetchImageAsFile(product.imageUrl, product.name);
-        formData.append("file", file.blob, file.filename);
-      } catch (error) {
-        console.error(error);
-      }
-    }
-
-    formData.append(
-      "user_information",
-      JSON.stringify(
-        buildUserInformation({
-          details: body.userDetails ?? undefined,
-          restrictions: body.restrictions ?? [],
-        }),
-      ),
-    );
-    formData.append(
-      "health_info",
-      JSON.stringify(
-        buildHealthInfo({
-          product,
-          restrictions: body.restrictions ?? [],
-        }),
-      ),
-    );
+    console.log("[ai-health-verdict] image_url:", imageUrl);
+    console.log("[ai-health-verdict] user_information keys:", Object.keys(userInformation));
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-    }, AI_TIMEOUT_MS);
+    const timeoutId = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
 
     try {
-      const response = await fetch(AI_ANALYZE_URL, {
+      const response = await fetch(AI_ANALYZE_URL_ENDPOINT, {
         method: "POST",
         headers: {
+          "Content-Type": "application/json",
           accept: "application/json",
         },
-        body: formData,
+        body: JSON.stringify({
+          image_url: imageUrl,
+          user_information: userInformation,
+        }),
         signal: controller.signal,
       });
 
@@ -151,38 +92,32 @@ export const handleAiHealthVerdict: RequestHandler = async (req, res) => {
         ? await response.json()
         : await response.text();
 
+      console.log("[ai-health-verdict] AI status:", response.status);
+
       if (!response.ok) {
-        res.status(502).json({
-          message: `AI service failed with ${response.status}`,
-          raw,
-        });
+        console.error("[ai-health-verdict] AI error:", raw);
+        res.status(502).json({ message: `AI service failed with ${response.status}`, raw });
         return;
       }
 
+      // AI /analyze-scan-url возвращает { product_name, result: { verdict, ... } }
       const verdict =
         extractVerdict(raw) ??
         "Health verdict is unavailable right now. Please try again in a moment.";
 
-      const payload: HealthVerdictResponse = {
-        verdict,
-        raw,
-      };
-
+      const payload: HealthVerdictResponse = { verdict, raw };
       res.status(200).json(payload);
     } finally {
       clearTimeout(timeoutId);
     }
   } catch (error) {
-    console.error(error);
+    console.error("[ai-health-verdict] Error:", error);
     const message =
-      error instanceof DOMException && error.name === "AbortError"
-        ? `AI request timed out after ${AI_TIMEOUT_MS}ms`
+      error instanceof Error && error.name === "AbortError"
+        ? `AI request timed out after ${AI_TIMEOUT_MS / 1000}s`
         : error instanceof Error
-          ? error.message
-          : "Unable to analyze product health verdict";
-
-    res.status(502).json({
-      message,
-    });
+        ? error.message
+        : "Unable to analyze product health verdict";
+    res.status(502).json({ message });
   }
 };
