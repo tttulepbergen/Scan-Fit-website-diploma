@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useLocation, useParams, useNavigate } from "react-router-dom";
 import { Camera, Search, X } from "lucide-react";
 import { CameraDropdown } from "@/components/ui/CameraDropdown";
@@ -107,8 +107,45 @@ const NUTRI_RANK: Record<string, number> = {
   e: 4,
 };
 
+
+import { Avatar, AvatarFallback } from "../components/ui/avatar";
+
 export default function ProductDetails() {
   const location = useLocation();
+  // Header/Footer logic from Index.tsx
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const handleCameraClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    fileInputRef.current?.click();
+  };
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      // Handle the uploaded file here (e.g., upload, preview, etc.)
+      // For now, just log the file name
+      console.log("Selected file:", file.name);
+    }
+  };
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    return Boolean(localStorage.getItem("access_token"));
+  });
+  const [showAccountDropdown, setShowAccountDropdown] = useState(false);
+  const accountRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    function handleClickOutside(event: MouseEvent) {
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) {
+        setShowAccountDropdown(false);
+      }
+    }
+    if (showAccountDropdown) {
+      document.addEventListener("mousedown", handleClickOutside);
+    } else {
+      document.removeEventListener("mousedown", handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [showAccountDropdown]);
   const locationState = location.state as (ProductDetailsState & {
     verdict?: string;
     aiPhotoUrl?: string;
@@ -312,19 +349,143 @@ export default function ProductDetails() {
     setComments((prev) => prev.map((c, i) => (i === index ? { ...c, likes: c.likes + 1 } : c)));
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-green-500 mx-auto mb-4" />
-          <p className="text-gray-500">Loading product details...</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="min-h-screen bg-[#f5f5f0]">
+    <div className="min-h-screen bg-[#EEF6FE]">
+      {/* Header (copied from Index.tsx) */}
+      <header className="fixed top-0 left-0 right-0 z-50 bg-white border-b border-slate-100">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-28 flex items-center justify-between gap-6">
+          <a href="/" className="inline-flex items-center shrink-0">
+            <img src="/yuka-logo.svg" alt="Scan&Fit" className="h-14 w-auto" />
+          </a>
+          <div className="hidden lg:flex items-center flex-1 max-w-[600px]">
+            <div className="relative w-full">
+              <input
+                type="text"
+                placeholder="Search products by name or barcode number"
+                value={searchQuery}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    const query = searchQuery.trim() || "snickers";
+                    navigate(`/search?query=${encodeURIComponent(query)}`);
+                  }
+                }}
+                className="w-full h-12 pl-6 pr-14 text-base text-slate-500 placeholder:text-slate-400 border-2 border-[#4b5679] rounded-full bg-white/70 focus:outline-none focus:ring-0"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const query = searchQuery.trim() || "snickers";
+                  navigate(`/search?query=${encodeURIComponent(query)}`);
+                }}
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-10 h-10 bg-[#4ea2f1] text-white rounded-full flex items-center justify-center hover:bg-[#3e90dd] transition"
+              >
+                <Search size={22} strokeWidth={2.75} />
+              </button>
+            </div>
+          </div>
+          <button className="lg:hidden w-10 h-10 flex flex-col justify-center gap-1.5" aria-label="Toggle navigation" type="button">
+            <span className="h-0.5 w-6 bg-slate-700 rounded"></span>
+            <span className="h-0.5 w-6 bg-slate-700 rounded"></span>
+            <span className="h-0.5 w-6 bg-slate-700 rounded"></span>
+          </button>
+          <nav className="hidden lg:flex items-center gap-10 text-[17px] font-bold text-slate-700 shrink-0">
+            <button
+              type="button"
+              className="hover:text-slate-900 transition"
+              title="Upload photo"
+              onClick={handleCameraClick}
+              style={{ background: "none", border: 0, padding: 0, margin: 0, cursor: "pointer" }}
+            >
+              <Camera size={28} />
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: "none" }}
+              onChange={handleFileChange}
+            />
+            <a
+              href="/application"
+              className={
+                (location.pathname === "/application"
+                  ? "text-[#4ea2f1] "
+                  : "hover:text-slate-900 ") + "transition"
+              }
+            >
+              Application
+            </a>
+            <a
+              href="/browse"
+              className={
+                location.pathname === "/browse"
+                  ? "text-[#4ea2f1] transition"
+                  : "hover:text-slate-900 transition"
+              }
+            >
+              Browse
+            </a>
+            {isAuthenticated ? (
+              <div ref={accountRef} className="relative">
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  onClick={() => setShowAccountDropdown((v) => !v)}
+                  className="focus:outline-none"
+                  style={{ background: "none", border: 0, padding: 0, margin: 0, cursor: "pointer" }}
+                >
+                  <Avatar>
+                    <AvatarFallback>
+                      <span role="img" aria-label="account">👤</span>
+                    </AvatarFallback>
+                  </Avatar>
+                </button>
+                {showAccountDropdown && (
+                  <div className="absolute right-0 mt-2 w-44 bg-white border border-gray-200 rounded shadow-lg z-50">
+                    <button
+                      className="block w-full text-left px-4 py-2 hover:bg-gray-100"
+                      onClick={() => {
+                        setShowAccountDropdown(false);
+                        navigate("/profile");
+                      }}
+                    >
+                      Update Profile
+                    </button>
+                    <button
+                      className="block w-full text-left px-4 py-2 hover:bg-gray-100 text-red-600"
+                      onClick={() => {
+                        localStorage.removeItem("access_token");
+                        setIsAuthenticated(false);
+                        setShowAccountDropdown(false);
+                      }}
+                    >
+                      Log out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <a
+                href="/login"
+                className={
+                  location.pathname === "/login"
+                    ? "text-[#4ea2f1] transition"
+                    : "hover:text-slate-900 transition"
+                }
+              >
+                Login
+              </a>
+            )}
+          </nav>
+        </div>
+      </header>
+      <div className="h-28 bg-white"></div>
+
+      {/* Main Product Details Content */}
       <main className="max-w-[820px] mx-auto px-4 py-6">
 
         {/* Product header */}
@@ -455,6 +616,50 @@ export default function ProductDetails() {
         </section>
 
       </main>
+      {/* Footer (copied from Index.tsx) */}
+      <footer className="bg-white pt-12 overflow-hidden mt-6">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col lg:flex-row lg:justify-between gap-10">
+            <div className="text-center lg:text-left">
+              <a className="inline-block mb-4" href="/">
+                <img src="/yuka-logo.svg" alt="Scan&Fit logo" className="h-14 w-auto inline-block" />
+              </a>
+              <div className="flex items-center justify-center lg:justify-start gap-2 flex-wrap">
+                <a href="https://apps.apple.com/us/app/yuka-food-cosmetic-scanner/id1092799236" className="inline-flex bg-black rounded-xl px-3 py-2">
+                  <img src="/app_store_en.svg" alt="Download on the App Store" className="h-7 w-auto" />
+                </a>
+                <a href="https://play.google.com/store/apps/details?id=io.yuka.android" className="inline-flex bg-black rounded-xl px-3 py-2">
+                  <img src="/google_play_en.svg" alt="Get it on Google Play" className="h-7 w-auto" />
+                </a>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-8 md:gap-12">
+              <div>
+                <h4 className="text-[#3296ee] font-semibold mb-3">Project</h4>
+                <a className="flex items-center mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/team"><Camera size={24} /></a>
+                <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/blog">Blog</a>
+              </div>
+              <div>
+                <h4 className="text-[#3296ee] font-semibold mb-3">Application</h4>
+                <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/app">Features</a>
+                <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/premium-member">Premium version</a>
+                <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="https://help.yuka.io/l/en">Questions ?</a>
+              </div>
+              <div>
+                <h4 className="text-[#3296ee] font-semibold mb-3">Useful links</h4>
+                <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/contact">Contact us</a>
+                <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="/en/press">Press</a>
+                <a className="block mb-1 text-[#707070] hover:text-[#4c4c53] transition" href="https://help.yuka.io/l/en/article/nlsu1ptphw" target="_blank" rel="noreferrer">Legal notice</a>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div className="mt-8">
+          <img src="/footer_mobile.svg" alt="Footer background mobile" className="block sm:hidden w-full h-auto" />
+          <img src="/footer_tablet.svg" alt="Footer background tablet" className="hidden sm:block lg:hidden w-full h-auto" />
+          <img src="/footer_desktop.svg" alt="Footer background desktop" className="hidden lg:block w-full h-auto" />
+        </div>
+      </footer>
     </div>
   );
 }

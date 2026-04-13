@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { createServer } from "./server";
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(() => ({
   server: {
     host: "::",
     port: 8082,
@@ -12,13 +12,30 @@ export default defineConfig(({ mode }) => ({
       deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "server/**"],
     },
     proxy: {
-      // /api/v1/* → Go Gateway на удалённом сервере
-      // Это нужно чтобы getMeDetails и другие auth запросы работали без CORS ошибок
+      // Только авторизация и user API идут напрямую на Go сервер
       "/api/v1": {
         target: "http://46.101.137.109:3000",
         changeOrigin: true,
+        secure: false,
+        timeout: 30000,
+        proxyTimeout: 30000,
+        configure: (proxy) => {
+          proxy.on("error", (err, _req, res) => {
+            console.error("[proxy error]", err.message);
+            if (!res.headersSent) {
+              (res as any).writeHead(502, { "Content-Type": "application/json" });
+              (res as any).end(JSON.stringify({ success: false, message: err.message }));
+            }
+          });
+          proxy.on("proxyReq", (_proxyReq, req) => {
+            console.log("[proxy →]", req.method, req.url);
+          });
+          proxy.on("proxyRes", (proxyRes, req) => {
+            console.log("[proxy ←]", proxyRes.statusCode, req.url);
+          });
+        },
       },
-      // Все остальные /api/* (кроме /api/v1) обрабатывает Express плагин внутри Vite
+      // Всё остальное /api/* обрабатывает Express (browse, search, product, ai)
     },
   },
   build: {

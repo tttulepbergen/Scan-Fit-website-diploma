@@ -5,8 +5,7 @@ import { handleDemo } from "./routes/demo";
 import { handleBrowseProducts, handleBrowseTree } from "./routes/browse";
 import { handleOpenFoodFactsSearch } from "./routes/off-search";
 import { handleProductDetails } from "./routes/product-details";
-import { handleLogin } from "./routes/auth";
-import { handleAiHealthVerdict } from "./routes/ai-health-verdict"; // ← ДОБАВЛЕНО
+import { handleAiHealthVerdict } from "./routes/ai-health-verdict";
 
 export function createServer() {
   const app = express();
@@ -21,12 +20,21 @@ export function createServer() {
   });
 
   app.get("/api/demo", handleDemo);
-  app.post("/api/auth/login", handleLogin);
-  app.post("/api/ai/health-verdict", handleAiHealthVerdict); // ← ДОБАВЛЕНО
-  app.get("/api/search/products", handleOpenFoodFactsSearch);
-  app.get("/api/product/details", handleProductDetails);
+
+  // ✅ Browse — Fooducate (через Express)
   app.get("/api/browse/tree", handleBrowseTree);
   app.get("/api/browse/products", handleBrowseProducts);
+
+  // ✅ Search — OpenFoodFacts (через Express)
+  app.get("/api/search/products", handleOpenFoodFactsSearch);
+
+  // ✅ Product details — OpenFoodFacts (через Express)
+  app.get("/api/product/details", handleProductDetails);
+
+  // ✅ AI health verdict (через Express → AI сервис)
+  app.post("/api/ai/health-verdict", handleAiHealthVerdict);
+
+  // ❌ НЕТ /api/auth/login — авторизация идёт через Vite proxy → Go сервер
 
   return app;
 }

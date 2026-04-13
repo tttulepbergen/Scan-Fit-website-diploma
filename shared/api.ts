@@ -28,9 +28,8 @@ export interface ChangePasswordPayload { password: string; new_password: string;
 
 interface ApiEnvelope<T> { success: boolean; message: string; data: T; }
 
-// ✅ ИСПРАВЛЕНО: всегда /api/v1 — Vite proxy перенаправит на Go Gateway (:3000 на сервере)
-// Никогда не ставь сюда http://46.101.137.109:3000 — это сломает локальную разработку
-const AUTH_API_BASE = "/api/v1";
+// Теперь всегда используем полный адрес удалённого backend
+const AUTH_API_BASE = "http://46.101.137.109:3000/api/v1";
 
 const toErrorMessage = (value: unknown, fallback: string) => {
   if (typeof value === "string" && value.trim().length > 0) return value;
